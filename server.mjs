@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -1644,14 +1645,24 @@ export async function ensureWarmSessions(forceRestart = false) {
       return installNativeWorkerPool('CLOUD_NATIVE_FETCH=1');
     }
 
-    // Prefer system Alpine/Linux Chromium if configured or installed, then Chrome/Edge/Playwright Chromium.
-    // Launches cleanly with --headless=new (passes car.gr 200 OK with zero visible windows on desktop & Docker).
+    // Prefer system Alpine/Linux/Nixpacks Chromium if configured or on $PATH, then Chrome/Edge/Playwright bundled Chromium.
+    const pathCandidates = [];
+    if (process.platform === 'linux') {
+      for (const bin of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']) {
+        try {
+          const found = execFileSync('which', [bin], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+          if (found) pathCandidates.push(found);
+        } catch {}
+      }
+    }
     const sysChromiumPaths = [
       process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+      ...pathCandidates,
       '/usr/bin/chromium-browser',
       '/usr/bin/chromium',
       '/usr/lib/chromium/chromium',
       '/usr/bin/google-chrome',
+      '/snap/bin/chromium',
     ].filter((p, idx, arr) => p && arr.indexOf(p) === idx && fs.existsSync(p));
 
     const launchConfigs = [
@@ -1662,6 +1673,7 @@ export async function ensureWarmSessions(forceRestart = false) {
       { channel: 'chrome', headless: true, newHeadless: true },
       { channel: 'msedge', headless: true, newHeadless: true },
       { channel: undefined, headless: true, newHeadless: true },
+      { channel: undefined, headless: true, newHeadless: false },
     ];
 
     // Ultra-Low-Memory Cloud Flags:
@@ -1857,126 +1869,17 @@ export async function ensureWarmSessions(forceRestart = false) {
   }
 }
 
-let carGrSnapshotPool = null;
-let carGrSnapshotAsOfDate = process.env.CARGR_SNAPSHOT_AS_OF || '2026-10-17';
-function getCarGrSnapshotListings(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
-  if (!carGrSnapshotPool) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(new URL('./cargr-snapshot.json', import.meta.url), 'utf8'));
-      if (typeof raw._capturedAt === 'string' && !process.env.CARGR_SNAPSHOT_AS_OF) {
-        carGrSnapshotAsOfDate = raw._capturedAt;
-      }
-      carGrSnapshotPool = Object.entries(raw)
-        .filter(([k, v]) => !k.startsWith('_') && Array.isArray(v))
-        .flatMap(([, v]) => v);
-    } catch {
-      carGrSnapshotPool = [];
-    }
-  }
-  let matched = carGrSnapshotPool
-    .map((x) => ({
-      ...x,
-      marketplace: 'car.gr',
-      country: 'GR',
-      // Frozen file, not live data: label it so the UI/benchmark never presents it as current inventory,
-      // and recompute the age (the stored daysOnMarket was frozen at capture time).
-      isSnapshot: true,
-      snapshotAsOf: carGrSnapshotAsOfDate,
-      daysOnMarket: x.firstListedDate ? computeDaysOnMarket(x.firstListedDate) : x.daysOnMarket ?? null,
-    }))
-    .filter((x) => isRelevantVehicleListing(x, query));
-  if (minYear) matched = matched.filter((x) => !x.year || x.year >= Number(minYear));
-  if (maxPrice) matched = matched.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
-  if (maxKm) matched = matched.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
-  return matched;
-}
-
-async function fetchAs24PageForFallback(
+/**
+ * Germany #2 Live Classifieds — kleinanzeigen.de (former eBay Kleinanzeigen):
+ * Live German ads + detail-page VIN extraction (isolated to #viewad-details, zero fake fallbacks).
+ */
+export async function searchKleinanzeigenDe(
   query,
-  { marketplace, defaultCountry = 'EU', cy = '', page = 1, sort = 'standard', minYear = '', maxPrice = '', maxKm = '' } = {}
+  { minYear = '', maxPrice = '', maxKm = '', onStage1 = null } = {}
 ) {
-  const parsed = parseMakeModelQuery(query);
-  const { makeSlug, as24ModelSlug, baseModelSlug, trimTokens, mercedesBadge, bmwSeriesNum, vehicleType, bodyStyle } =
-    parsed;
-  if (!makeSlug) return [];
-  const atype =
-    vehicleType === 'motorcycle' ? 'B' : vehicleType === 'motorhome' ? 'X' : vehicleType === 'truck' ? 'N' : 'C';
-  const sp = new URLSearchParams({ sort, desc: sort === 'age' ? '1' : '0', atype, page: String(page) });
-  // AutoScout24 body=2 is its "Convertible" filter (verified: bmw/i8 -> 37 results, all roadsters).
-  // body=3 (coupe) is NOT clean (1 roadster in the first 20), so coupes are filtered by ad text instead.
-  if (bodyStyle === 'convertible' && atype === 'C') sp.set('body', '2');
-  const versionTokens = mercedesBadge
-    ? trimTokens.slice(1)
-    : bmwSeriesNum
-      ? [bmwSeriesNum.badge, ...trimTokens.slice(1)].filter(Boolean)
-      : trimTokens;
-  if (versionTokens.length > 0) sp.set('version0', versionTokens.slice(0, 2).join(' '));
-  if (cy) sp.set('cy', cy);
-  if (minYear) sp.set('fregfrom', String(minYear));
-  if (maxPrice) sp.set('priceto', String(maxPrice));
-  if (maxKm) sp.set('kmto', String(maxKm));
-  const domain = cy === 'D' ? 'https://www.autoscout24.de' : 'https://www.autoscout24.com';
-  const targetModel = as24ModelSlug || baseModelSlug;
-  const pathPart = targetModel ? `${makeSlug}/${targetModel}` : makeSlug;
-  try {
-    const res = await fetchTextFast(`${domain}/lst/${pathPart}?${sp.toString()}`, { timeoutMs: 7500 });
-    if (!res.ok) return [];
-    const html = res.text;
-    const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-    const nd = m ? JSON.parse(m[1]) : {};
-    const rawList = nd?.props?.pageProps?.listings || [];
-    return rawList
-      .map((x) => {
-        const regDetail = x.vehicleDetails?.find((d) => d.iconName === 'calendar')?.data || null;
-        const powerDetail = x.vehicleDetails?.find((d) => d.iconName === 'speedometer')?.data || null;
-        const hpMatch = powerDetail ? powerDetail.match(/\((\d+)\s*(?:hp|PS)\)/i) : null;
-        const mileageStr =
-          x.vehicle?.mileageInKm || x.vehicleDetails?.find((d) => d.iconName === 'mileage_odometer')?.data || null;
-        const priceEur = x.price?.priceRaw ?? parseDigits(x.price?.priceFormatted);
-        const title = `${x.vehicle?.make || ''} ${x.vehicle?.model || ''} ${x.vehicle?.modelVersionInput || x.vehicle?.variant || ''}`.trim();
-        const crashed = detectDamagedOrSalvage(title);
-        return {
-          marketplace,
-          isFallbackListing: true,
-          ...(bodyStyle === 'convertible' && atype === 'C' ? { bodyStyleHint: 'convertible' } : {}),
-          country: x.location?.countryCode || defaultCountry,
-          id: `${marketplace.slice(0, 3)}-${x.id}`,
-          title,
-          variant: x.vehicle?.modelVersionInput || x.vehicle?.variant || null,
-          year: parseYear(regDetail),
-          registration: regDetail,
-          priceEur,
-          priceFormatted: priceEur ? `€ ${priceEur.toLocaleString('en-US')}` : x.price?.priceFormatted || null,
-          negotiable: false,
-          mileageKm: parseDigits(mileageStr),
-          mileageFormatted: mileageStr,
-          powerHp: hpMatch ? Number(hpMatch[1]) : null,
-          fuelType: x.vehicle?.fuel || null,
-          gearbox: x.vehicle?.transmission || null,
-          sellerType: x.seller?.type === 'Dealer' ? 'Dealer' : 'Private',
-          sellerName: x.seller?.companyName || x.seller?.contactName || x.seller?.type || 'Dealer',
-          location: `${x.location?.countryCode || defaultCountry} ${x.location?.zip || ''} ${x.location?.city || ''}`.trim(),
-          dealRating: x.superDeal?.isEligible ? 'Superpreis' : 'Fairer Preis',
-          inspectedBadge: Boolean(x.superDeal?.isEligible),
-          accidentFree: !crashed,
-          crashed,
-          damaged: crashed,
-          thumbnail: x.images?.[0] || null,
-          url: `${domain}${x.url}`,
-        };
-      })
-      .filter((x) => isRelevantVehicleListing(x, query));
-  } catch {
-    return [];
-  }
-}
-
-async function fetchKleinanzeigenDeFallback(
-  query,
-  { marketplace = 'mobile.de', minYear = '', maxPrice = '', maxKm = '' } = {}
-) {
+  const t0 = Date.now();
   const { makeSlug, modelSlug, baseModelSlug, vehicleType } = parseMakeModelQuery(query);
-  if (!makeSlug) return [];
+  if (!makeSlug) return { marketplace: 'kleinanzeigen.de', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
   const catPath = vehicleType === 'motorcycle' ? 's-motorraeder-roller' : 's-autos';
   const catCode = vehicleType === 'motorcycle' ? 'k0c305' : 'k0c216';
   const trySlugs = [
@@ -1993,7 +1896,7 @@ async function fetchKleinanzeigenDeFallback(
         break;
       }
     }
-    if (!html) return [];
+    if (!html) return { marketplace: 'kleinanzeigen.de', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
     const articles = html.match(/<article\b[\s\S]*?<\/article>/gi) || [];
     let out = [];
     for (const art of articles) {
@@ -2024,7 +1927,7 @@ async function fetchKleinanzeigenDeFallback(
       const crashed = detectDamagedOrSalvage(text);
       const vinsInCard = extractVinsFromText(text);
       out.push({
-        marketplace,
+        marketplace: 'kleinanzeigen.de',
         country: 'DE',
         id: idMatch ? `ka-${idMatch[1]}` : `ka-${out.length + 1}`,
         title,
@@ -2039,8 +1942,8 @@ async function fetchKleinanzeigenDeFallback(
         powerHp: null,
         fuelType: null,
         gearbox: null,
-        sellerType: 'Dealer',
-        sellerName: 'Kleinanzeigen.de (DE Partner)',
+        sellerType: 'Private',
+        sellerName: 'Kleinanzeigen.de',
         location: locMatch ? locMatch[1].trim() : 'Germany',
         vin: vinsInCard[0] || null,
         inspectedBadge: false,
@@ -2055,9 +1958,15 @@ async function fetchKleinanzeigenDeFallback(
     if (minYear) out = out.filter((x) => !x.year || x.year >= Number(minYear));
     if (maxPrice) out = out.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
     if (maxKm) out = out.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
-    return out;
-  } catch {
-    return [];
+    if (typeof onStage1 === 'function' && out.length > 0) {
+      const s1Ranked = scoreAndRankListings(out.map((x) => ({ ...x })), query);
+      onStage1({ marketplace: 'kleinanzeigen.de', stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: s1Ranked.length, top3: s1Ranked.slice(0, 3), listings: s1Ranked });
+    }
+    await enrichPortalListingsWithDetails(null, out, 10, { concurrency: 6, timeoutMs: 3800 });
+    const ranked = scoreAndRankListings(out, query);
+    return { marketplace: 'kleinanzeigen.de', tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
+  } catch (e) {
+    return { marketplace: 'kleinanzeigen.de', tookMs: Date.now() - t0, count: 0, error: e.message, top3: [], listings: [] };
   }
 }
 
@@ -2189,16 +2098,14 @@ export async function searchCarGr(
 
   if (rawResult?.errorStatus) {
     carGrLastLiveStatus = `error HTTP ${rawResult.errorStatus} (${rawResult.step || 'fetch'}, worker=${warmPages.cargr?._isNativeWorker ? 'native' : 'chromium'})`;
-    const snapListings = getCarGrSnapshotListings(query, { minYear, maxPrice, maxKm });
-    const rankedSnap = scoreAndRankListings(snapListings, query);
     return {
       marketplace: 'car.gr',
-      mode: 'cloud-datacenter-snapshot',
+      mode: 'live-only',
       tookMs: Date.now() - t0,
-      count: rankedSnap.length,
-      error: rankedSnap.length === 0 ? `car.gr HTTP ${rawResult.errorStatus} (live blocked on datacenter IP)` : null,
-      top3: rankedSnap.slice(0, 3),
-      listings: rankedSnap,
+      count: 0,
+      error: `car.gr HTTP ${rawResult.errorStatus}`,
+      top3: [],
+      listings: [],
     };
   }
 
@@ -2691,20 +2598,14 @@ export async function searchMobileDe(
     : { errorStatus: 403 };
 
   if (rawResult?.errorStatus) {
-    const [kaList, deList] = await Promise.all([
-      fetchKleinanzeigenDeFallback(query, { marketplace: 'mobile.de', minYear, maxPrice, maxKm }),
-      fetchAs24PageForFallback(query, { marketplace: 'mobile.de', defaultCountry: 'DE', cy: 'D', page: 1, sort: 'age', minYear, maxPrice, maxKm }),
-    ]);
-    await enrichPortalListingsWithDetails(null, kaList, 8, { concurrency: 6, timeoutMs: 3800 });
-    const combined = [...kaList, ...deList].slice(0, 24);
-    const rankedFallback = scoreAndRankListings(combined, query);
     return {
       marketplace: 'mobile.de',
-      mode: 'de-adevinta-datacenter-fallback',
+      mode: 'live-only',
       tookMs: Date.now() - t0,
-      count: rankedFallback.length,
-      top3: rankedFallback.slice(0, 3),
-      listings: rankedFallback,
+      count: 0,
+      error: `mobile.de HTTP ${rawResult.errorStatus}`,
+      top3: [],
+      listings: [],
     };
   }
 
@@ -6063,7 +5964,8 @@ export const PORTAL_CATALOG = [
   { id: 'carvago.com', label: 'EU-27 — Carvago Certified', country: 'EU', badge: 'EU-27 Certified', keys: ['carvago', 'carvago.com'], fn: searchCarvagoEu },
   { id: 'theparking.eu', label: 'EU-27 — TheParking', country: 'EU', badge: 'EU-27 Meta', keys: ['theparking', 'theparking.eu'], fn: searchTheParking },
   // Germany (DE)
-  { id: 'mobile.de', label: 'DE — mobile.de / Kleinanzeigen', country: 'DE', badge: 'DE + VINs', keys: ['mobilede', 'mobile.de'], fn: searchMobileDe },
+  { id: 'mobile.de', label: 'DE — mobile.de', country: 'DE', badge: 'DE Live', keys: ['mobilede', 'mobile.de'], fn: searchMobileDe },
+  { id: 'kleinanzeigen.de', label: 'DE — kleinanzeigen.de (Live DE + VINs)', country: 'DE', badge: 'DE + VINs', keys: ['kleinanzeigen', 'kleinanzeigen.de'], fn: searchKleinanzeigenDe },
   { id: 'autouncle.de', label: 'DE — autouncle.de', country: 'DE', badge: 'DE Fair-Value', keys: ['autouncle', 'autouncle.de'], fn: searchAutoUncleDe },
   // France (FR)
   { id: 'largus.fr', label: "FR — L'Argus (100% Search VINs)", country: 'FR', badge: '100% VINs', keys: ['largus', 'largus.fr'], fn: searchLArgusFr },
@@ -6467,12 +6369,8 @@ export function computeAggregatePayload(query, results, t0) {
     : null;
 
   const isGreekItem = (x) => x.country === 'GR' || x.marketplace === 'car.gr' || x.marketplace === 'xe.gr' || x.greekImport?.isDomesticGreek;
-  const grItemsAll = overallRanked.filter((x) => x.country === 'GR' || x.marketplace === 'car.gr' || x.marketplace === 'xe.gr');
-  const liveGrItems = grItemsAll.filter((x) => !x.isSnapshot);
-  const grSnapshotItems = grItemsAll.filter((x) => x.isSnapshot);
-  // Prefer LIVE Greek listings (live car.gr OR live xe.gr) whenever available!
-  const grItems = liveGrItems.length > 0 ? liveGrItems : grItemsAll;
-  const usingSnapshotForBenchmark = liveGrItems.length === 0 && grSnapshotItems.length > 0;
+  // Strictly LIVE Greek listings only (zero static snapshots / zero fallbacks!)
+  const grItems = overallRanked.filter((x) => (x.country === 'GR' || x.marketplace === 'car.gr' || x.marketplace === 'xe.gr') && !x.isSnapshot);
   // The Greek floor is the yardstick for every "savings vs Greece" figure. For a body-style search it may only
   // come from Greek ads CONFIRMED as that style, otherwise a roadster search is benchmarked against coupe prices.
   const grBenchItems = wantedBodyStyle ? grItems.filter((x) => x.bodyStyleMatch === 'confirmed') : grItems;
@@ -6494,14 +6392,9 @@ export function computeAggregatePayload(query, results, t0) {
       `No Greek ad is confirmed as a ${styleLabel} (${grItems.length} Greek ad(s) found are other body styles or do not state it), so savings vs the Greek market are not shown.`
     );
   }
-  if (usingSnapshotForBenchmark) {
-    grBenchmarkNotes.push(
-      `Greek car.gr prices are a saved snapshot from ${grSnapshotItems[0].snapshotAsOf}, not live listings (the live car.gr API refuses datacenter traffic).`
-    );
-  }
   const grBenchmark = {
-    source: grItems.length === 0 ? 'none' : usingSnapshotForBenchmark ? 'snapshot' : 'live',
-    snapshotAsOf: usingSnapshotForBenchmark ? (grSnapshotItems[0]?.snapshotAsOf ?? null) : null,
+    source: grItems.length === 0 ? 'none' : 'live',
+    snapshotAsOf: null,
     listingsConsidered: grDomesticPrices.length,
     bodyStyleRequested: wantedBodyStyle,
     note: grBenchmarkNotes.join(' ') || null,
@@ -6688,7 +6581,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v6.1-eu27-${PORTAL_CATALOG.length}-portals-fast-sse-chromium`,
+            build: `v6.2-eu27-${PORTAL_CATALOG.length}-portals-live-only-zero-fallbacks`,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
             portalCount: PORTAL_CATALOG.length,

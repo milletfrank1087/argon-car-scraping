@@ -4,7 +4,8 @@
   "description": "Sub-second warm-session Playwright backend for searching and ranking any car on car.gr",
   "type": "module",
   "scripts": {
-    "start": "node server.mjs",
+    "postinstall": "node -e \"if(process.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD!=='1'){const{execSync}=require('child_process');try{execSync('npx playwright install chromium',{stdio:'inherit'})}catch(e){console.warn('[postinstall] playwright chromium install skipped:',e.message)}}\"",
+    "start": "node --max-old-space-size=384 server.mjs",
     "search": "node server.mjs"
   },
   "dependencies": {

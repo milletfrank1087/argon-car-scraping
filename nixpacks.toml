@@ -1,0 +1,8 @@
+[phases.setup]
+nixPkgs = ["nodejs_22", "chromium", "nss", "freetype", "harfbuzz", "fontconfig", "glib", "dbus", "mesa", "alsa-lib", "cups", "expat", "libxkbcommon", "nspr", "pango", "cairo", "atk", "at-spi2-atk", "gtk3"]
+
+[variables]
+PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
+
+[start]
+cmd = "node --max-old-space-size=384 server.mjs"

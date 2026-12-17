@@ -160,21 +160,20 @@ test('no body-style tags are added for a normal search', () => {
   assert.equal(a.bodyStyleMatch, undefined);
 });
 
-// ---------------------------------------------------------------- Greek benchmark
-const grSnapshot = (title, priceEur) =>
-  car({ marketplace: 'car.gr', country: 'GR', title, priceEur, isSnapshot: true, snapshotAsOf: '2026-10-17' });
+// ---------------------------------------------------------------- Greek benchmark (strictly live, zero snapshots)
+const grLive = (title, priceEur) =>
+  car({ marketplace: 'car.gr', country: 'GR', title, priceEur });
 
 test('roadster search: Greek benchmark ignores non-confirmed Greek ads and says why', () => {
   const results = [
-    { marketplace: 'car.gr', listings: [grSnapshot('BMW i8', 69000), grSnapshot('BMW i8', 72000)] },
+    { marketplace: 'car.gr', listings: [grLive('BMW i8', 69000), grLive('BMW i8', 72000)] },
     { marketplace: 'autoscout24.com', listings: [car({ title: 'BMW i8 Roadster', priceEur: 99000 })] },
   ];
   const payload = computeAggregatePayload('bmw i8 roadster', results, Date.now());
   assert.equal(payload.stats.lowestDomesticGrEur, null);
-  assert.equal(payload.stats.grBenchmark.source, 'snapshot');
-  assert.equal(payload.stats.grBenchmark.snapshotAsOf, '2026-10-17');
+  assert.equal(payload.stats.grBenchmark.source, 'live');
+  assert.equal(payload.stats.grBenchmark.snapshotAsOf, null);
   assert.match(payload.stats.grBenchmark.note, /No Greek ad is confirmed/);
-  assert.match(payload.stats.grBenchmark.note, /snapshot from 2026-10-17/);
   const foreign = payload.listings.find((x) => x.marketplace === 'autoscout24.com');
   assert.equal(foreign.savingsVsGrFloorEur, null); // no honest yardstick, so no savings figure
   assert.equal(payload.bodyStyleRequested, 'convertible');
@@ -186,22 +185,24 @@ test('roadster search: Greek benchmark ignores non-confirmed Greek ads and says 
 
 test('roadster search: a Greek ad that says "Roadster" does become the benchmark', () => {
   const results = [
-    { marketplace: 'car.gr', listings: [grSnapshot('BMW i8 Roadster', 130000), grSnapshot('BMW i8', 69000)] },
+    { marketplace: 'car.gr', listings: [grLive('BMW i8 Roadster', 130000), grLive('BMW i8', 69000)] },
     { marketplace: 'autoscout24.com', listings: [car({ title: 'BMW i8 Roadster', priceEur: 99000 })] },
   ];
   const payload = computeAggregatePayload('bmw i8 roadster', results, Date.now());
   assert.equal(payload.stats.lowestDomesticGrEur, 130000);
   assert.equal(payload.stats.grBenchmark.listingsConsidered, 1);
+  assert.equal(payload.stats.grBenchmark.source, 'live');
 });
 
-test('plain search keeps the old benchmark: floor over all Greek ads', () => {
+test('plain search keeps the old benchmark: floor over all live Greek ads', () => {
   const results = [
-    { marketplace: 'car.gr', listings: [grSnapshot('BMW i8', 69000), grSnapshot('BMW i8', 72000)] },
+    { marketplace: 'car.gr', listings: [grLive('BMW i8', 69000), grLive('BMW i8', 72000)] },
     { marketplace: 'autoscout24.com', listings: [car({ title: 'BMW i8', priceEur: 59000 })] },
   ];
   const payload = computeAggregatePayload('bmw i8', results, Date.now());
   assert.equal(payload.stats.lowestDomesticGrEur, 69000);
   assert.equal(payload.stats.grBenchmark.bodyStyleRequested, null);
+  assert.equal(payload.stats.grBenchmark.source, 'live');
   assert.equal(payload.bodyStyleSummary, null);
 });
 
@@ -215,7 +216,7 @@ test('applyArbitrageFields: foreign car gets savings, Greek car gets none, no fl
   applyArbitrageFields(noFloor, null, null, false);
   assert.equal(noFloor.savingsVsGrFloorEur, null);
 
-  const greek = scoreAndRankListings([grSnapshot('BMW i8', 69000)], 'bmw i8')[0];
+  const greek = scoreAndRankListings([grLive('BMW i8', 69000)], 'bmw i8')[0];
   applyArbitrageFields(greek, 90000, 95000, true);
   assert.equal(greek.savingsVsGrFloorEur, null);
 });
@@ -771,9 +772,10 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 portals (55 total, zero UK/CH/NO, includes live xe.gr)', () => {
-  assert.equal(PORTAL_CATALOG.length, 55);
+test('PORTAL_CATALOG registers strictly EU-27 live portals (56 total, zero UK/CH/NO, live xe.gr & kleinanzeigen.de)', () => {
+  assert.equal(PORTAL_CATALOG.length, 56);
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'xe.gr' && p.country === 'GR'), 'Missing live Greek xe.gr portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'kleinanzeigen.de' && p.country === 'DE'), 'Missing live kleinanzeigen.de portal');
   for (const p of PORTAL_CATALOG) {
     assert.ok(p.country === 'EU' || EU27_COUNTRY_CODES.has(p.country), `Non-EU portal country: ${p.id} (${p.country})`);
     assert.ok(!/\.(?:co\.uk|uk|ch|no)$/i.test(p.id), `Non-EU portal domain: ${p.id}`);
