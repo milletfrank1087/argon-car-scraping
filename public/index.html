@@ -1748,6 +1748,84 @@
       display: flex;
     }
 
+    .vin-sweep-banner {
+      display: none;
+      margin-top: 8px;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      font-size: 12px;
+      color: var(--fg-secondary);
+      flex-direction: column;
+      gap: 6px;
+    }
+    .vin-sweep-banner.visible { display: flex; }
+    .vin-sweep-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .vin-sweep-track {
+      height: 4px;
+      background: var(--bg-subtle);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .vin-sweep-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 180ms ease;
+    }
+
+    .timeline-list {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-left: 16px;
+      border-left: 2px solid var(--border);
+      margin-left: 6px;
+    }
+    .timeline-item {
+      position: relative;
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .timeline-item::before {
+      content: '';
+      position: absolute;
+      left: -22px;
+      top: 13px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--fg-muted);
+      border: 2px solid #FFFFFF;
+    }
+    .timeline-item.sev-ok::before { background: var(--success); }
+    .timeline-item.sev-warn::before { background: var(--warn); }
+    .timeline-item.sev-danger::before { background: var(--danger); }
+    .timeline-item.sev-danger { border-color: var(--danger-border); background: var(--danger-soft); }
+    .timeline-item.sev-warn { border-color: var(--warn-border); }
+
+    .dossier-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 720px) {
+      .dossier-grid-2 { grid-template-columns: 1fr; }
+    }
+
     .customs-two-col {
       display: grid;
       grid-template-columns: 310px minmax(0, 1fr);
@@ -3266,7 +3344,7 @@
       <div>
         <h1 class="auth-gate-title" id="authGateTitle">Operator Workspace Gate</h1>
         <p class="auth-gate-desc">
-          Enter the workspace access password to unlock 23 European vehicle portals, statutory Greek customs valuation (ν. 5222/2025 &amp; ν. 5313/2026), and VIN forensic tools.
+          Enter the workspace access password to unlock live European vehicle portals, statutory Greek customs valuation (ν. 5222/2025 &amp; ν. 5313/2026), and VIN forensic tools.
         </p>
       </div>
 
@@ -3301,7 +3379,7 @@
       </form>
 
       <div class="auth-gate-footer">
-        <span>23 EU PORTALS · AADE ICISnet</span>
+        <span id="authGatePortalCount">EU PORTALS · AADE ICISnet</span>
         <span>SESSION COOKIE · 30D</span>
       </div>
     </div>
@@ -3315,9 +3393,9 @@
           <span class="brand-mark">A</span>
           <span>ARGON</span>
         </a>
-        <div class="autosave-pill" id="portalStatusPill" role="status" title="23 European portals + Greek customs live">
+        <div class="autosave-pill" id="portalStatusPill" role="status" title="Strict EU-27 portals only (Zero UK / CH / NO) + Live VIN Intelligence Sweep + Greek Customs">
           <span class="autosave-dot"></span>
-          <span>23 Portals</span>
+          <span id="portalCountLabel">EU-27 Portals</span>
         </div>
       </div>
 
@@ -3335,8 +3413,8 @@
       <!-- SEARCH BAR + COLLAPSIBLE 1-ROW FILTERS -->
       <section class="search-shell" id="searchShell">
         <div class="idle-heading">
-          <h1>Search Europe’s Car Market + Greek Import Cost</h1>
-          <p>Live prices across 23 European portals with VIN/plate detection, RDW &amp; Car-Pass verification, US-import alerts, live ECB FX, and exact Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
+          <h1>EU-27 Car Radar, Public VIN History &amp; Greek Import Cost</h1>
+          <p>Strictly <strong>EU-27 Member States</strong> (zero UK, CH, NO non-EU tariffs) across <span id="idlePortalCount">54 connected EU-27</span> portals. Automatically extracts VINs &amp; plates, sweeps <strong>every discovered VIN</strong> across all public safety, salvage, theft &amp; national registries (EU Safety Gate, UK DVSA, NHTSA, Transport Canada, NL RDW, DK DMR, SE Transportstyrelsen, BE Car-Pass, ADEME WLTP, SalesHistory/OSINT), and computes Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
         </div>
 
         <form id="searchForm">
@@ -3345,7 +3423,7 @@
               id="qInput"
               type="text"
               value=""
-              placeholder="Make, model, trim, bike or van (e.g. vw golf gti, bmw r 1250 gs)"
+              placeholder="Search any vehicle across EU-27 (e.g. bmw i8, corvette c8, porsche 911 gt3, vw golf gti)"
               autocomplete="off"
               required
             />
@@ -3362,30 +3440,7 @@
               <div class="control-group">
                 <label for="sourceSelect">Portal</label>
                 <select id="sourceSelect">
-                  <option value="all">All 23 Portals</option>
-                  <option value="car.gr">GR — car.gr (Live)</option>
-                  <option value="autoscout24.com">EU — AutoScout24</option>
-                  <option value="mobile.de">DE — mobile.de</option>
-                  <option value="theparking.eu">EU — TheParking</option>
-                  <option value="autouncle.de">DE — AutoUncle</option>
-                  <option value="olx.pl">PL — olx.pl (Structured VINs)</option>
-                  <option value="aaaauto.cz">CZ — aaaauto.cz (100% VINs)</option>
-                  <option value="aaaauto.sk">SK — aaaauto.sk (100% VINs)</option>
-                  <option value="aaaauto.pl">PL — aaaauto.pl (100% VINs)</option>
-                  <option value="auto.bazos.sk">SK — auto.bazos.sk (VINs)</option>
-                  <option value="auto.bazos.cz">CZ — auto.bazos.cz (VINs)</option>
-                  <option value="sauto.cz">CZ — sauto.cz (VINs)</option>
-                  <option value="autobazar.eu">SK — autobazar.eu (VINs)</option>
-                  <option value="motogratka.pl">PL — motogratka.pl (VINs)</option>
-                  <option value="autotrack.nl">NL — autotrack.nl (RDW Plates)</option>
-                  <option value="marktplaats.nl">NL — marktplaats.nl (RDW)</option>
-                  <option value="2dehands.be">BE — 2dehands.be (Car-Pass)</option>
-                  <option value="otomoto.pl">PL — otomoto.pl</option>
-                  <option value="autovit.ro">RO — autovit.ro</option>
-                  <option value="standvirtual.com">PT — standvirtual.com</option>
-                  <option value="willhaben.at">AT — willhaben.at</option>
-                  <option value="subito.it">IT — subito.it</option>
-                  <option value="coches.com">ES — coches.com</option>
+                  <option value="all">All Portals</option>
                 </select>
               </div>
               <div class="control-group">
@@ -3423,13 +3478,13 @@
         </form>
 
         <div class="idle-presets" aria-label="Example searches">
+          <button type="button" class="idle-preset-chip preset-btn" data-q="bmw i8" data-y="" data-p="">BMW i8</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="corvette c8" data-y="" data-p="">Corvette C8</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="porsche 911 gt3" data-y="" data-p="">Porsche 911 GT3</button>
           <button type="button" class="idle-preset-chip preset-btn" data-q="vw golf gti" data-y="" data-p="">VW Golf GTI</button>
           <button type="button" class="idle-preset-chip preset-btn" data-q="mercedes c200" data-y="" data-p="">Mercedes C200</button>
-          <button type="button" class="idle-preset-chip preset-btn" data-q="toyota yaris hybrid" data-y="" data-p="">Toyota Yaris Hybrid</button>
-          <button type="button" class="idle-preset-chip preset-btn" data-q="porsche 911 gt3" data-y="" data-p="">Porsche 911 GT3</button>
-          <button type="button" class="idle-preset-chip preset-btn" data-q="bmw i8" data-y="" data-p="">BMW i8</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="audi rs6" data-y="" data-p="">Audi RS6</button>
           <button type="button" class="idle-preset-chip preset-btn" data-q="bmw r 1250 gs" data-y="" data-p="">BMW R 1250 GS</button>
-          <button type="button" class="idle-preset-chip preset-btn" data-q="mercedes sprinter" data-y="" data-p="">Mercedes Sprinter</button>
         </div>
       </section>
 
@@ -3468,6 +3523,16 @@
           </div>
         </div>
 
+        <div class="vin-sweep-banner" id="vinSweepBanner" role="status">
+          <div class="vin-sweep-top">
+            <span id="vinSweepStatusText" style="font-weight:600;color:var(--fg);">Public VIN Intelligence Sweep</span>
+            <span id="vinSweepStatsText" style="font-family:var(--font-mono);font-size:11px;color:var(--fg-secondary);">0/0 checked</span>
+          </div>
+          <div class="vin-sweep-track">
+            <div class="vin-sweep-fill" id="vinSweepFill"></div>
+          </div>
+        </div>
+
         <div class="search-notice" id="searchNotice" role="status"></div>
 
         <div class="results-toolbar">
@@ -3476,6 +3541,10 @@
               <button type="button" class="portal-pill" id="qfVinOnly" onclick="toggleQuickFilter('vinOnly')">
                 <span>VIN / Plate</span>
                 <span class="portal-count" id="qfVinCount">0</span>
+              </button>
+              <button type="button" class="portal-pill" id="qfAlertsOnly" onclick="toggleQuickFilter('alertsOnly')">
+                <span>History Alerts</span>
+                <span class="portal-count" id="qfAlertsCount">0</span>
               </button>
               <button type="button" class="portal-pill" id="qfHideCrashed" onclick="toggleQuickFilter('hideCrashed')">
                 <span>Hide Crashed</span>
@@ -3512,10 +3581,10 @@
     <div class="dossier-modal" style="max-width:1280px;">
       <div class="dossier-header">
         <div>
-          <div class="section-heading" style="margin-bottom:2px;"><span>ARBITRAGE RADAR · 23 EUROPEAN PORTALS VS. CAR.GR</span></div>
-          <h2 class="dossier-title">Multi-Model Pan-European Arbitrage Radar</h2>
+          <div class="section-heading" style="margin-bottom:2px;"><span>ARBITRAGE RADAR · ALL EU-27 PORTALS VS. CAR.GR</span></div>
+          <h2 class="dossier-title">Multi-Model EU-27 Arbitrage Radar</h2>
           <p class="dossier-sub">
-            Scans target models across all 23 EU portals, benchmarks against live Greek domestic (car.gr) floor prices, and ranks the highest-margin Greek import deals.
+            Scans target models across all connected EU-27 portals (zero UK/CH/NO), benchmarks against live Greek domestic (car.gr) floor prices, and ranks the highest-margin Greek import deals.
           </p>
         </div>
         <div class="dossier-header-actions">
@@ -3524,8 +3593,8 @@
       </div>
       <div class="dossier-body">
         <div class="radar-search-bar">
-          <input type="text" id="radarModelsInput" value="vw golf gti, porsche 911, audi a3 40 tfsi e, mercedes c200" placeholder="Comma-separated models to scan..." />
-          <button type="button" class="btn-submit" id="runRadarScanBtn" style="width:auto;padding:0 16px;">Scan Watchlist Across 23 EU Portals</button>
+          <input type="text" id="radarModelsInput" value="bmw i8, corvette c8, porsche 911 gt3, vw golf gti" placeholder="Comma-separated models to scan..." />
+          <button type="button" class="btn-submit" id="runRadarScanBtn" style="width:auto;padding:0 16px;">Scan Watchlist Across EU-27</button>
         </div>
         <div id="radarResultsContainer" style="font-size:12.5px;"></div>
       </div>
@@ -3554,40 +3623,44 @@
     </div>
   </div>
 
-  <!-- Institutional Single-Scroll Deep Research & Greek Customs Dossier Modal -->
+  <!-- History-First 3-Tab Vehicle Intelligence & Greek Customs Dossier Modal -->
   <div class="modal-backdrop" id="calcModal">
     <div class="dossier-modal" style="max-width:1040px;">
       <div class="dossier-header" style="background:var(--bg-sidebar);">
         <div style="min-width:0;">
-          <div class="section-heading" style="margin-bottom:2px;"><span>INSTITUTIONAL VEHICLE DOSSIER · UNIVERSAL FORENSICS &amp; STATUTORY CUSTOMS</span></div>
-          <h2 class="dossier-title" id="dkpiVehicle">Vehicle Intelligence &amp; Greek Import Dossier</h2>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px;">
+            <span class="section-heading" style="margin:0;"><span>VEHICLE HISTORY DOSSIER · EU-27 PUBLIC REGISTRIES</span></span>
+            <span id="dossierVinHeaderBadge" class="inst-tag" style="display:none;cursor:pointer;font-size:10.5px;"></span>
+          </div>
+          <h2 class="dossier-title" id="dkpiVehicle">Vehicle History &amp; Greek Import Dossier</h2>
           <p class="dossier-sub" id="dkpiOrigin">
-            15-Module Universal Forensics · Global Salvage, Chronology &amp; Portal Telemetry · Statutory Greek Customs (ν. 5222/2025)
+            Public Salvage, Recalls, National Registries &amp; Greek Customs (ν. 5222/2025)
           </p>
         </div>
         <div class="dossier-header-actions" style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
-          <button type="button" class="btn-secondary" id="exportDossierJsonBtn">Export JSON</button>
-          <button type="button" class="btn-submit" id="printDossierBtn" style="width:auto;height:34px;padding:0 12px;font-size:12px;">Print Dossier</button>
+          <button type="button" class="btn-research-main" id="runDeepResearchBtn" style="height:34px;font-size:11.5px;padding:0 11px;">Re-Scan Sources</button>
+          <button type="button" class="btn-secondary" id="exportDossierJsonBtn">JSON</button>
+          <button type="button" class="btn-submit" id="printDossierBtn" style="width:auto;height:34px;padding:0 12px;font-size:12px;">Print</button>
           <button type="button" class="btn-close" id="closeModalBtn" style="height:34px;">Close</button>
         </div>
       </div>
 
-      <!-- Clean 4-Column Top Summary Strip (Responsive 2x2 on Mobile) -->
+      <!-- Compact 4-Cell Top Identity & Financial Summary Strip -->
       <div class="dossier-summary-strip" id="dossierSummaryStrip">
         <div class="dossier-kpi-cell">
-          <span class="dossier-kpi-label">Foreign Asking Price</span>
-          <span class="dossier-kpi-val" id="dkpiAskPrice">€48,950</span>
+          <span class="dossier-kpi-label">EU Asking Price</span>
+          <span class="dossier-kpi-val" id="dkpiAskPrice">—</span>
           <span class="dossier-kpi-sub" id="dkpiVatRegimeSub">§25a Margin / Gross</span>
         </div>
         <div class="dossier-kpi-cell">
-          <span class="dossier-kpi-label">Greek Customs Reg. Tax</span>
+          <span class="dossier-kpi-label">Greek Customs Tax</span>
           <span class="dossier-kpi-val" id="dkpiRegTax" style="color:var(--accent-ochre);">—</span>
-          <span class="dossier-kpi-sub" id="dkpiTaxRateSub">Statutory Depreciation Applied</span>
+          <span class="dossier-kpi-sub" id="dkpiTaxRateSub">Statutory Depreciation</span>
         </div>
         <div class="dossier-kpi-cell">
-          <span class="dossier-kpi-label">Valuation Mode</span>
-          <span class="dossier-kpi-val" id="dkpiIdentity" style="font-size:13px;">Bracket Range</span>
-          <span class="dossier-kpi-sub" id="vinCharCounter">No VIN on public ad</span>
+          <span class="dossier-kpi-label">History Risk Verdict</span>
+          <span class="dossier-kpi-val" id="dkpiIdentity" style="font-size:13.5px;">Scanning…</span>
+          <span class="dossier-kpi-sub" id="vinCharCounter">Checking public sources</span>
         </div>
         <div class="dossier-kpi-cell">
           <span class="dossier-kpi-label" id="dkpiLandedLabel">Total Landed in Greece</span>
@@ -3596,35 +3669,51 @@
         </div>
       </div>
 
-      <div class="dossier-body" style="padding:20px 24px;display:flex;flex-direction:column;gap:20px;">
+      <!-- Clean 3-Tab Navigation Bar (History & Safety FIRST!) -->
+      <div class="dossier-tabs" role="tablist" aria-label="Dossier sections">
+        <button type="button" class="dossier-tab-btn active" id="tabBtnHistory" role="tab" aria-selected="true" onclick="switchDossierTab('history')">
+          <span>History &amp; Safety</span>
+          <span class="inst-tag" id="tabBadgeHistory" style="font-size:10px;padding:1px 6px;">—</span>
+        </button>
+        <button type="button" class="dossier-tab-btn" id="tabBtnSpecs" role="tab" aria-selected="false" onclick="switchDossierTab('specs')">
+          <span>Specs &amp; Seller</span>
+        </button>
+        <button type="button" class="dossier-tab-btn" id="tabBtnTax" role="tab" aria-selected="false" onclick="switchDossierTab('tax')">
+          <span>Greek Import Tax</span>
+        </button>
+      </div>
+
+      <div class="dossier-body" style="padding:18px 24px;">
         <div id="vinDecodeStatus" style="display:none;"></div>
 
-        <!-- SECTION 1: DEEP RESEARCH & MULTI-SOURCE FORENSICS REPORT -->
-        <section>
-          <div class="section-heading" style="margin-bottom:8px;">
-            <span>01 / UNIVERSAL MULTI-SOURCE VEHICLE INTELLIGENCE &amp; AI FORENSICS</span>
-            <button type="button" class="btn-research-main" id="runDeepResearchBtn" style="flex:0 0 auto;height:28px;font-size:11px;padding:0 10px;">
-              Run 1-Click 15-Module Forensics &amp; AI Analysis
-            </button>
-          </div>
+        <!-- TAB 1: HISTORY & SAFETY (DEFAULT ACTIVE — DECLUTTERED!) -->
+        <div class="dossier-tab-pane active" id="tabPaneHistory" role="tabpanel">
           <div id="deepResearchContainer"></div>
-        </section>
+        </div>
 
-        <!-- SECTION 2: GREEK CUSTOMS & IMPORT COST BREAKDOWN (FULL WIDTH) -->
-        <section>
-          <div class="section-heading" style="margin-bottom:8px;">
-            <span>02 / STATUTORY GREEK CUSTOMS &amp; LANDED COST LEDGER (Ν. 5222/2025 · ΑΑΔΕ Α.1043/2025)</span>
-            <span>EXACT OR BRACKET LEDGER</span>
+        <!-- TAB 2: SPECS, EMISSIONS & SELLER -->
+        <div class="dossier-tab-pane" id="tabPaneSpecs" role="tabpanel">
+          <div id="dossierSpecsContainer">
+            <div class="alert-note">Open a listing or enter a 17-character VIN to load OEM factory build specs, EU WLTP / EPA emissions, NCAP crash ratings, and seller disclosure analysis.</div>
           </div>
-          <div id="calcBreakdownContainer"></div>
-        </section>
+          <details class="extras-panel">
+            <summary style="cursor:pointer;font-family:var(--font-mono);font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-900);display:flex;justify-content:space-between;align-items:center;">
+              <span>Native Seller Message (Request VIN &amp; CoC) &amp; ICISnet Checklist</span>
+              <span style="color:var(--ink-500);font-weight:500;">Expand ▾</span>
+            </summary>
+            <div id="calcComplianceContainer" style="margin-top:12px;"></div>
+          </details>
+        </div>
 
-        <!-- SECTION 3: COLLAPSIBLE ACCORDION FOR CUSTOM VIN / SPEC OVERRIDES -->
-        <details class="extras-panel" id="customSpecsAccordion" open>
-          <summary style="cursor:pointer;font-family:var(--font-mono);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.03em;color:var(--fg);display:flex;justify-content:space-between;align-items:center;">
-            <span>03 / CUSTOM VIN, NATIONAL PLATE &amp; FACTORY EQUIPMENT OVERRIDES</span>
-            <span style="color:var(--fg-muted);font-weight:500;">EXPAND / COLLAPSE ▾</span>
-          </summary>
+        <!-- TAB 3: GREEK IMPORT TAX & MANUAL OVERRIDES -->
+        <div class="dossier-tab-pane" id="tabPaneTax" role="tabpanel">
+          <div id="calcBreakdownContainer"></div>
+
+          <details class="extras-panel" id="customSpecsAccordion">
+            <summary style="cursor:pointer;font-family:var(--font-mono);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.03em;color:var(--fg);display:flex;justify-content:space-between;align-items:center;">
+              <span>Manual VIN, Plate, Specs &amp; Factory Options Overrides</span>
+              <span style="color:var(--fg-muted);font-weight:500;">Expand / Collapse ▾</span>
+            </summary>
           <div style="margin-top:14px;display:flex;flex-direction:column;gap:12px;">
             <div class="dossier-vin-bar-grid">
               <input type="text" id="calcVinInput" maxlength="17" placeholder="17-Char VIN (e.g. WBY2Z2C50GV676109)" style="font-family:var(--font-mono);text-transform:uppercase;font-weight:600;" />
@@ -3796,15 +3885,7 @@
             </div>
           </div>
         </details>
-
-        <!-- SECTION 4: COLLAPSIBLE SELLER MESSAGE & ICISNET CHECKLIST -->
-        <details class="extras-panel">
-          <summary style="cursor:pointer;font-family:var(--font-mono);font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--ink-900);display:flex;justify-content:space-between;align-items:center;">
-            <span>✉️ 4. Native Seller Message (Request VIN &amp; CoC) &amp; ICISnet Checklist</span>
-            <span style="color:var(--ink-500);font-weight:500;">Click to expand ▾</span>
-          </summary>
-          <div id="calcComplianceContainer" style="margin-top:14px;"></div>
-        </details>
+        </div>
       </div>
     </div>
   </div>
@@ -3884,7 +3965,7 @@
     let visibleLimit = 60;
     const listingsByKey = new Map();
     let pendingPortalsSet = new Set();
-    let quickFilters = { vinOnly: false, hideCrashed: false, arbOnly: false, vatOnly: false, shortlistOnly: false, bodyConfirmedOnly: false };
+    let quickFilters = { vinOnly: false, alertsOnly: false, hideCrashed: false, arbOnly: false, vatOnly: false, shortlistOnly: false, bodyConfirmedOnly: false };
     let savedShortlistMap = {};
     try {
       savedShortlistMap = JSON.parse(localStorage.getItem('argon_saved_shortlist_v1') || '{}');
@@ -3921,10 +4002,132 @@
       }
     };
 
+    window._vinSweepMap = {};
+    let activeVinSweepAbort = null;
+
+    function getSweepKeyForItem(item) {
+      if (!item) return null;
+      if (item.vin) return `vin:${String(item.vin).trim().toUpperCase()}`;
+      if (item.licensePlate) {
+        const np = String(item.licensePlate).replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        return np ? `plate:${item.country || ''}:${np}` : null;
+      }
+      return null;
+    }
+
+    function getItemSweep(item) {
+      const k = getSweepKeyForItem(item);
+      return k ? (window._vinSweepMap[k] || null) : null;
+    }
+
+    async function startAutoVinSweep(allItems) {
+      if (activeVinSweepAbort) {
+        try { activeVinSweepAbort.abort(); } catch {}
+        activeVinSweepAbort = null;
+      }
+      const banner = document.getElementById('vinSweepBanner');
+      const statusEl = document.getElementById('vinSweepStatusText');
+      const statsEl = document.getElementById('vinSweepStatsText');
+      const fillEl = document.getElementById('vinSweepFill');
+
+      const seen = new Set();
+      const targets = [];
+      for (const it of allItems || []) {
+        const k = getSweepKeyForItem(it);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        targets.push({
+          id: it.id,
+          vin: it.vin || '',
+          licensePlate: it.licensePlate || '',
+          country: it.country || '',
+          year: it.year || null,
+          carPassUrl: it.carPassUrl || '',
+        });
+      }
+      if (targets.length === 0) {
+        if (banner) banner.classList.remove('visible');
+        return;
+      }
+      if (banner) banner.classList.add('visible');
+      if (statusEl) statusEl.textContent = `Sweeping ${targets.length} discovered VINs & EU plates across 13 public databases…`;
+      if (statsEl) statsEl.textContent = `0 / ${targets.length} checked`;
+      if (fillEl) fillEl.style.width = '4%';
+
+      const ctrl = new AbortController();
+      activeVinSweepAbort = ctrl;
+      let renderScheduled = false;
+      const scheduleRender = () => {
+        if (renderScheduled) return;
+        renderScheduled = true;
+        setTimeout(() => {
+          renderScheduled = false;
+          renderListings();
+        }, 280);
+      };
+
+      try {
+        const resp = await fetch('/api/vin-sweep-stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: targets }),
+          signal: ctrl.signal,
+        });
+        if (!resp.ok || !resp.body) return;
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        let currentEvent = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() || '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (line.startsWith('event:')) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              try {
+                const payload = JSON.parse(line.slice(5).trim());
+                if (currentEvent === 'sweep_item' && payload.key && payload.sweep) {
+                  window._vinSweepMap[payload.key] = payload.sweep;
+                  if (payload.sweep.vin) {
+                    window._vinSweepMap[`vin:${payload.sweep.vin.toUpperCase()}`] = payload.sweep;
+                  }
+                  const pct = Math.min(100, Math.round((payload.completed / Math.max(1, payload.total)) * 100));
+                  if (fillEl) fillEl.style.width = `${pct}%`;
+                  if (statsEl) {
+                    statsEl.textContent = `${payload.completed}/${payload.total} checked · ${payload.salvageAlerts} alerts · ${payload.recallHits} recalls · ${payload.registryMatches} govt registries`;
+                  }
+                  scheduleRender();
+                } else if (currentEvent === 'sweep_done') {
+                  if (fillEl) fillEl.style.width = '100%';
+                  if (statusEl) {
+                    statusEl.textContent = `✓ Public VIN Sweep Complete (${payload.completed}/${payload.total} VINs & EU plates checked across all open registries)`;
+                  }
+                  if (statsEl) {
+                    statsEl.textContent = `${payload.salvageAlerts} critical alerts · ${payload.recallHits} w/ recalls · ${payload.registryMatches} EU govt registry hits`;
+                  }
+                  renderListings();
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch (e) {
+        if (e?.name !== 'AbortError' && statusEl) {
+          statusEl.textContent = 'Public VIN sweep paused — open any listing dossier for full check.';
+        }
+      }
+    }
+
     window.toggleQuickFilter = function(key) {
       quickFilters[key] = !quickFilters[key];
       visibleLimit = 60;
       document.getElementById('qfVinOnly')?.classList.toggle('active', quickFilters.vinOnly);
+      document.getElementById('qfAlertsOnly')?.classList.toggle('active', quickFilters.alertsOnly);
       document.getElementById('qfHideCrashed')?.classList.toggle('active', quickFilters.hideCrashed);
       document.getElementById('qfArbOnly')?.classList.toggle('active', quickFilters.arbOnly);
       document.getElementById('qfVatOnly')?.classList.toggle('active', quickFilters.vatOnly);
@@ -4149,15 +4352,21 @@
       }
 
       const vinVerifiedCount = allListings.filter(x => x.vin || x.licensePlate || x.carPassVerified).length;
+      const alertsCount = allListings.filter((x) => {
+        const sw = getItemSweep(x);
+        return x.crashed || x.damaged || x.usImportWarning || sw?.verdictLevel === 'CRITICAL' || sw?.verdictLevel === 'WARN';
+      }).length;
       const crashedCount = allListings.filter(x => x.crashed || x.damaged).length;
       const vatDedCount = allListings.filter(x => x.vatDeductible).length;
       const shortlistArr = Object.values(savedShortlistMap);
 
       const qfVinEl = document.getElementById('qfVinCount');
+      const qfAlertsEl = document.getElementById('qfAlertsCount');
       const qfCrashEl = document.getElementById('qfCrashedCount');
       const qfVatEl = document.getElementById('qfVatCount');
       const qfShortEl = document.getElementById('qfShortlistCount');
       if (qfVinEl) qfVinEl.textContent = vinVerifiedCount;
+      if (qfAlertsEl) qfAlertsEl.textContent = alertsCount;
       if (qfCrashEl) qfCrashEl.textContent = crashedCount;
       if (qfVatEl) qfVatEl.textContent = vatDedCount;
       if (qfShortEl) qfShortEl.textContent = shortlistArr.length;
@@ -4207,6 +4416,12 @@
       }
       if (quickFilters.vinOnly) {
         list = list.filter(x => x.vin || x.licensePlate || x.carPassVerified);
+      }
+      if (quickFilters.alertsOnly) {
+        list = list.filter((x) => {
+          const sw = getItemSweep(x);
+          return x.crashed || x.damaged || x.usImportWarning || sw?.verdictLevel === 'CRITICAL' || sw?.verdictLevel === 'WARN';
+        });
       }
       if (quickFilters.hideCrashed) {
         list = list.filter(x => !x.crashed && !x.damaged && !x.greekImport?.isSalvageOrDamaged);
@@ -4303,6 +4518,20 @@
           tags.push(`<span class="inst-tag">GR LIVE</span>`);
         }
 
+        const sw = getItemSweep(item);
+        if (sw) {
+          if (sw.verdictLevel === 'CRITICAL') {
+            tags.push(`<span class="inst-tag" style="background:var(--danger);color:#fff;border-color:var(--danger);font-weight:700;" title="${escHtml(sw.auctionSummary || sw.verdictShort)}">⚠ ${escHtml(sw.verdictShort)}</span>`);
+          } else if (sw.verdictLevel === 'WARN') {
+            tags.push(`<span class="inst-tag" style="background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border);font-weight:700;" title="Checked ${sw.sourcesCheckedCount}/${sw.totalSourcesInPipeline} public sources">${escHtml(sw.verdictShort)}</span>`);
+          } else {
+            const regChip = sw.registryHighlights?.[0] || `${sw.sourcesCheckedCount} Sources Clean`;
+            tags.push(`<span class="inst-tag ok" title="Public VIN sweep checked ${sw.sourcesCheckedCount}/${sw.totalSourcesInPipeline} open sources${sw.recallsCount ? ` · ${sw.recallsCount} recalls` : ''}">✓ ${escHtml(regChip)}${sw.recallsCount ? ` · ${sw.recallsCount}R` : ''}</span>`);
+          }
+        }
+        if (item.isRhdMarket) {
+          tags.push(`<span class="inst-tag" style="background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border);font-weight:700;" title="EU-27 Right-Hand Drive market (${escHtml(item.country)})">RHD</span>`);
+        }
         if (item.usImportWarning && !isGr) {
           tags.push(`<span class="inst-tag" style="background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border);font-weight:700;" title="Origin declared as ${escHtml(item.originCountryLabel || 'USA')} — verify EU homologation, lights, Carfax salvage history &amp; duty paid before importing to Greece">US IMPORT</span>`);
         }
@@ -4316,11 +4545,13 @@
           tags.push(`<span class="inst-tag" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-border);">EURO 1-3 BAN</span>`);
         }
 
-        const topRightBadge = isCrashed
-          ? `<span class="tag-score" style="background:var(--danger);color:#fff;">CRASHED</span>`
-          : (item.vin || item.licensePlate)
-            ? `<span class="tag-score" style="background:var(--success);color:#fff;">EXACT</span>`
-            : `<span class="tag-score">EST.</span>`;
+        const topRightBadge = sw?.verdictLevel === 'CRITICAL'
+          ? `<span class="tag-score" style="background:var(--danger);color:#fff;">ALERT</span>`
+          : isCrashed
+            ? `<span class="tag-score" style="background:var(--danger);color:#fff;">CRASHED</span>`
+            : (item.vin || item.licensePlate)
+              ? `<span class="tag-score" style="background:var(--success);color:#fff;">EXACT</span>`
+              : `<span class="tag-score">EST.</span>`;
 
         return `
           <article class="vehicle-card ${isCrashed ? 'is-crashed' : ''}" data-key="${safeKey}">
@@ -4409,13 +4640,44 @@
       }
     });
 
-    const ALL_PORTALS = [
-      'car.gr', 'autoscout24.com', 'olx.pl', 'aaaauto.cz', 'aaaauto.sk', 'aaaauto.pl',
-      'auto.bazos.sk', 'auto.bazos.cz', 'sauto.cz', 'autobazar.eu', 'motogratka.pl',
-      'autotrack.nl', 'marktplaats.nl', '2dehands.be', 'otomoto.pl', 'autovit.ro',
-      'standvirtual.com', 'willhaben.at', 'subito.it', 'coches.com', 'theparking.eu',
-      'mobile.de', 'autouncle.de'
-    ];
+    let ALL_PORTALS = [];
+    let PORTALS_CATALOG = [];
+
+    function applyPortalRegistry(portals = []) {
+      if (!Array.isArray(portals) || portals.length === 0) return;
+      PORTALS_CATALOG = portals;
+      ALL_PORTALS = portals.map((p) => p.id);
+      const count = ALL_PORTALS.length;
+
+      const labelEl = document.getElementById('portalCountLabel');
+      if (labelEl) labelEl.textContent = `${count} EU-27 Portals`;
+      const pillEl = document.getElementById('portalStatusPill');
+      if (pillEl) pillEl.title = `${count} strict EU-27 portals (Zero UK/CH/NO) + Public VIN Sweep + Greek Customs`;
+      const idleEl = document.getElementById('idlePortalCount');
+      if (idleEl) idleEl.textContent = `${count} connected EU-27`;
+      const authCountEl = document.getElementById('authGatePortalCount');
+      if (authCountEl) authCountEl.textContent = `${count} EU-27 PORTALS · AADE ICISnet`;
+
+      if (sourceSelect) {
+        const prev = sourceSelect.value || 'all';
+        sourceSelect.innerHTML =
+          `<option value="all">All ${count} EU-27 Portals</option>` +
+          portals.map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.label || p.id)}</option>`).join('');
+        sourceSelect.value = ALL_PORTALS.includes(prev) ? prev : 'all';
+      }
+    }
+
+    async function loadPortalRegistry() {
+      try {
+        const res = await fetch('/api/portals', { cache: 'no-store' });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data?.portals) && data.portals.length > 0) {
+          applyPortalRegistry(data.portals);
+        }
+      } catch {
+        // Ignore transient offline error; search response will also provide active portals
+      }
+    }
 
     function updateSummaryKpis(data) {
       if (!data) return;
@@ -4583,8 +4845,13 @@
       renderedCardKeysSet = new Set();
       currentData = { totalListingsReturned: 0, marketplaces: {}, listings: [] };
 
+      if (activeVinSweepAbort) {
+        try { activeVinSweepAbort.abort(); } catch {}
+        activeVinSweepAbort = null;
+      }
+      document.getElementById('vinSweepBanner')?.classList.remove('visible');
       streamBanner.classList.add('visible');
-      streamStatusText.textContent = `Scanning ${pendingPortalsSet.size} European portals…`;
+      streamStatusText.textContent = `Scanning ${pendingPortalsSet.size} EU-27 portals…`;
       streamVinCounter.textContent = `0 VINs · 0 Plates`;
       streamProgressFill.style.width = '8%';
 
@@ -4647,6 +4914,9 @@
             if (msg.quota && typeof window.updateQuotaPillUI === 'function') {
               window.updateQuotaPillUI(msg.quota);
             }
+            if (ALL_PORTALS.length === 0 && Array.isArray(msg.portals)) {
+              ALL_PORTALS = msg.portals;
+            }
             pendingPortalsSet = new Set(msg.portals || ALL_PORTALS);
             renderMarketPills();
           } catch (err) {
@@ -4696,11 +4966,12 @@
             const dedupNote = finalData.dedupedCount ? ` · ${finalData.dedupedCount} dupes merged` : '';
             const fxPill = document.getElementById('portalStatusPill');
             if (fxPill && finalData.fxRatesAsOf) {
-              fxPill.title = `23 European portals live · ECB FX: ${finalData.fxRatesAsOf}`;
+              fxPill.title = `${Object.keys(finalData.marketplaces || {}).length} EU-27 portals live · ECB FX: ${finalData.fxRatesAsOf}`;
             }
 
+            const countriesLabel = finalData.eu27CountriesCovered?.length ? ` · ${finalData.eu27CountriesCovered.length} EU-27 countries` : '';
             resetSearchControls(
-              `${finalData.totalListingsReturned} unique listings${dedupNote} across ${Object.keys(finalData.marketplaces || {}).length} portals in ${(finalData.totalWallClockMs / 1000).toFixed(1)}s${finalData.fxRatesAsOf ? ` · FX ${finalData.fxRatesAsOf}` : ''}`
+              `${finalData.totalListingsReturned} EU-27 listings${dedupNote}${countriesLabel} in ${(finalData.totalWallClockMs / 1000).toFixed(1)}s${finalData.fxRatesAsOf ? ` · FX ${finalData.fxRatesAsOf}` : ''}`
             );
             streamVinCounter.textContent = `${totalVins} VINs · ${totalPlates} Plates${totalCarPass ? ` · ${totalCarPass} Car-Pass` : ''}`;
 
@@ -4708,6 +4979,7 @@
             renderMarketPills();
             renderListings();
             reapplyManualVins().catch(() => {});
+            startAutoVinSweep(allList);
           } catch (err) {
             console.error('SSE complete error:', err);
             resetSearchControls('Search finished with a display error — try refreshing.');
@@ -4782,13 +5054,17 @@
     const calcBreakdownContainer = document.getElementById('calcBreakdownContainer');
 
     window.switchDossierTab = function(tabKey) {
-      const tabs = ['customs', 'forensics', 'compliance'];
+      const normalized = tabKey === 'forensics' ? 'history' : tabKey === 'compliance' ? 'specs' : tabKey === 'customs' ? 'tax' : tabKey;
+      const tabs = ['history', 'specs', 'tax'];
       for (const k of tabs) {
         const cap = k.charAt(0).toUpperCase() + k.slice(1);
         const btn = document.getElementById('tabBtn' + cap);
         const pane = document.getElementById('tabPane' + cap);
-        if (btn) btn.classList.toggle('active', k === tabKey);
-        if (pane) pane.classList.toggle('active', k === tabKey);
+        if (btn) {
+          btn.classList.toggle('active', k === normalized);
+          btn.setAttribute('aria-selected', k === normalized ? 'true' : 'false');
+        }
+        if (pane) pane.classList.toggle('active', k === normalized);
       }
     };
 
@@ -4831,10 +5107,10 @@
       const elOrig = document.getElementById('dkpiOrigin');
       if (elOrig) elOrig.textContent = `${gi.originCountryName || countryVal} (${countryVal}) · Reg ${regVal} · ${kmVal ? kmVal.toLocaleString() + ' km' : '—'} · ${fuelDisplay} · ${gi.cc ? gi.cc + ' cc · ' : ''}${sMid.co2 ?? 0}g CO₂`;
       const elIdent = document.getElementById('dkpiIdentity');
-      if (elIdent) {
+      if (elIdent && !window._activeDossierVerdictHtml) {
         elIdent.innerHTML = (vinVal || plateVal)
-          ? `<span style="color:#047857;font-weight:700;">✓ ${vinVal ? `VIN: ${vinVal}` : `Plate: ${plateVal}`} (Exact Single-Point)</span>`
-          : `<span style="color:#b45309;font-weight:600;">⚠️ No VIN Verified — Bracket Range Mode</span>`;
+          ? `<span style="color:#047857;font-weight:700;">${vinVal ? `VIN ${vinVal}` : `Plate ${plateVal}`}</span>`
+          : `<span style="color:#b45309;font-weight:600;">No public VIN (Range)</span>`;
       }
       const elAsk = document.getElementById('dkpiAskPrice');
       if (elAsk) elAsk.textContent = fmtEur(gi.purchaseEur);
@@ -5637,6 +5913,31 @@
       }
 
       window._activeDossierListingItem = item;
+      window._activeDossierVerdictHtml = null;
+      const vinBadge = document.getElementById('dossierVinHeaderBadge');
+      if (vinBadge) {
+        if (item.vin) {
+          vinBadge.style.display = '';
+          vinBadge.className = 'inst-tag ok';
+          vinBadge.textContent = `VIN ${item.vin} · Copy`;
+          vinBadge.onclick = () => copyTextToClipboard(item.vin, 'VIN');
+        } else if (item.licensePlate) {
+          vinBadge.style.display = '';
+          vinBadge.className = 'inst-tag ok';
+          vinBadge.textContent = `PLATE ${item.licensePlate} · Copy`;
+          vinBadge.onclick = () => copyTextToClipboard(item.licensePlate, 'Plate');
+        } else {
+          vinBadge.style.display = 'none';
+        }
+      }
+      const acc = document.getElementById('customSpecsAccordion');
+      if (acc) acc.open = false;
+      const tabBadge = document.getElementById('tabBadgeHistory');
+      if (tabBadge) {
+        tabBadge.className = 'inst-tag';
+        tabBadge.textContent = 'Scanning…';
+      }
+      switchDossierTab('history');
       renderCalcBreakdown(gi);
       calcModal.classList.add('open');
       runDeepResearchModal(item, true);
@@ -5670,37 +5971,20 @@
 
       if (btn) {
         btn.disabled = true;
-        btn.textContent = 'Scanning 15 Forensic Modules & AI…';
+        btn.textContent = 'Scanning…';
       }
       if (container) {
         container.innerHTML = `
-          <div class="receipt-box" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
+          <div class="receipt-box" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
               <div style="display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--fg);">
                 <span class="autosave-dot"></span>
-                <span>EXECUTING 15-MODULE UNIVERSAL FORENSIC &amp; AI AUDIT…</span>
+                <span>Checking all public VIN, recall, salvage &amp; national EU registries…</span>
               </div>
-              <span class="inst-tag indigo">OpenRouter · ${localStorage.getItem('argon_openrouter_model') || 'deepseek/deepseek-v4.1-flash'}</span>
+              <span class="inst-tag">EU Safety Gate · DVSA · NHTSA · RDW · DK DMR · SE Reg · Car-Pass · OSINT</span>
             </div>
             <div class="stream-track" style="height:4px;">
               <div class="stream-fill skeleton-shimmer" style="width:100%;background:linear-gradient(90deg, var(--accent) 0%, var(--success) 50%, var(--accent) 100%);background-size:200% 100%;"></div>
-            </div>
-            <div class="forensic-two-col-grid" style="margin-top:2px;">
-              ${[
-                '01 / Global Salvage & Auction Archives (Copart · IAAI · Bid.Cars)',
-                '02 / ISO 3779 WMI/VDS/VIS & Split-VIN Reconstruction',
-                '03 / 2-Phase Odometer Chronology & Seller Lie-Detector',
-                '04 / Statutory Greek Customs & AI Executive Verdict'
-              ].map((modTitle) => `
-                <div class="receipt-box" style="background:#FFFFFF;padding:11px 12px;display:flex;flex-direction:column;gap:8px;">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                    <span style="font-family:var(--font-mono);font-size:10.5px;font-weight:600;color:var(--fg-secondary);">${modTitle}</span>
-                    <div class="skeleton-shimmer" style="width:52px;height:16px;border-radius:3px;"></div>
-                  </div>
-                  <div class="skeleton-shimmer" style="height:12px;width:92%;"></div>
-                  <div class="skeleton-shimmer" style="height:12px;width:74%;"></div>
-                </div>
-              `).join('')}
             </div>
           </div>
         `;
@@ -5799,13 +6083,14 @@
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = 'Re-Scan 15 Universal Modules & AI';
+          btn.textContent = 'Re-Scan Sources';
         }
       }
     };
 
     function renderDeepResearchDashboard(rep) {
       const container = document.getElementById('deepResearchContainer');
+      const specsContainer = document.getElementById('dossierSpecsContainer');
       if (!container || !rep) return;
 
       const isLowRisk = rep.verdictLevel === 'LOW_RISK';
@@ -5821,6 +6106,8 @@
       const mkt = rep.marketAnomalyAudit || {};
       const vd = rep.vinDossier || {};
       const rdw = vd.rdwRegistry || null;
+      const dkDmr = vd.dkDmrRegistry || null;
+      const seReg = vd.seRegistry || null;
       const carPass = rep.inspected?.extractedSpecs?.carPass || rep.carPass || null;
       const recalls = vd.recalls || [];
       const ownerComplaints = vd.ownerComplaints || [];
@@ -5834,408 +6121,277 @@
       const plateFor = rep.plateForensics || {};
       const chron = rep.chronologyAudit || {};
       const contra = rep.contradictionAudit || {};
-      const comparables = osint.extractedAuctionComparables || [];
+      const timeline = rep.historyTimeline || vd.historyTimeline || [];
+      const bs = vd.nhtsaBuildSheet || null;
+      const epa = vd.epaTelemetry || null;
+      const ademe = vd.ademeSpecs || null;
+      const ncap = vd.ncapSafetyRating || null;
+      const wmiReg = vd.wmiRegistration || null;
 
+      // Update Header VIN pill, Top Strip Verdict KPI, and History Tab Badge
+      const vinBadge = document.getElementById('dossierVinHeaderBadge');
+      if (vinBadge) {
+        if (rep.vin) {
+          vinBadge.style.display = '';
+          vinBadge.className = vd.checkInfo?.isSyntheticOrMasked ? 'inst-tag danger' : 'inst-tag ok';
+          vinBadge.textContent = vd.checkInfo?.isSyntheticOrMasked ? `MASKED VIN ${rep.vin}` : `VIN ${rep.vin} · Copy`;
+          vinBadge.onclick = () => copyTextToClipboard(rep.vin, 'VIN');
+        } else if (rep.licensePlate) {
+          vinBadge.style.display = '';
+          vinBadge.className = 'inst-tag ok';
+          vinBadge.textContent = `PLATE ${rep.licensePlate} · Copy`;
+          vinBadge.onclick = () => copyTextToClipboard(rep.licensePlate, 'Plate');
+        }
+      }
+      const elIdent = document.getElementById('dkpiIdentity');
+      const verdictHtml = `<span style="color:${accentCol};font-weight:700;">${rep.confidenceScore}/100 · ${isLowRisk ? 'Low Risk' : isModRisk ? 'Moderate Risk' : 'High Risk'}</span>`;
+      window._activeDossierVerdictHtml = verdictHtml;
+      if (elIdent) elIdent.innerHTML = verdictHtml;
+      const elSub = document.getElementById('vinCharCounter');
+      if (elSub) {
+        elSub.textContent = `${rep.totalSourcesChecked || sourcesMatrix.length} sources · ${recalls.length} recalls · ${osint.salvageAuctionHits?.length || 0} salvage hits`;
+      }
+      const tabBadge = document.getElementById('tabBadgeHistory');
+      if (tabBadge) {
+        tabBadge.className = `inst-tag ${statusToneClass}`;
+        tabBadge.textContent = `${rep.confidenceScore}/100`;
+      }
+
+      // Build clean live EU National Registry cards (only show registries that actually matched!)
+      const matchedRegistryCards = [];
+      if (rdw) {
+        matchedRegistryCards.push(`
+          <div class="receipt-box" style="background:#FFFFFF;border-color:${rdw.wachtOpKeuren || rdw.rdwStolenIndicator || rdw.odometerVerdict === 'Onlogisch' ? 'var(--danger-border)' : 'var(--success-border)'};">
+            <div class="section-heading" style="margin-bottom:6px;">
+              <span>🇳🇱 Official Dutch RDW Registry (8 OpenData Tables)</span>
+              <span class="inst-tag ${rdw.wachtOpKeuren || rdw.rdwStolenIndicator || rdw.odometerVerdict === 'Onlogisch' ? 'danger' : 'ok'}">${rdw.wachtOpKeuren ? 'WOK DAMAGE BLOCK' : rdw.rdwStolenIndicator ? 'STOLEN' : rdw.odometerVerdict || 'VERIFIED'}</span>
+            </div>
+            <div class="receipt-row"><span class="receipt-label">1st Reg / NL Import</span><span class="receipt-val">${escHtml(rdw.registrationFullDate || '—')}${rdw.isImportedToNl ? ` → NL ${escHtml(rdw.nlFirstRegistrationDate)} (+${rdw.importLagYears}y)` : ' (NL Original)'}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Odometer &amp; WOK Status</span><span class="receipt-val">${escHtml(rdw.odometerVerdict || 'OK')} · WOK: ${rdw.wachtOpKeuren ? 'YES (Revoked!)' : 'Clear'} · Stolen: ${rdw.rdwStolenIndicator ? 'YES!' : 'No'}</span></div>
+            <div class="receipt-row"><span class="receipt-label">APK Inspections &amp; Defects</span><span class="receipt-val">${rdw.apkInspections?.length || 0} inspections · ${rdw.apkDefects?.length || 0} noted defect(s) · Valid to ${escHtml(rdw.apkExpiryDate || '—')}</span></div>
+            ${rdw.rdwCatalogPriceEur ? `<div class="receipt-row"><span class="receipt-label">Official RDW MSRP / BPM</span><span class="receipt-val">€${Number(rdw.rdwCatalogPriceEur).toLocaleString()} (BPM €${Number(rdw.brutoBpmEur || 0).toLocaleString()})</span></div>` : ''}
+          </div>
+        `);
+      }
+      if (dkDmr) {
+        matchedRegistryCards.push(`
+          <div class="receipt-box" style="background:#FFFFFF;border-color:${dkDmr.suspiciousMileage || dkDmr.bankruptcy || (dkDmr.debtLiensCount || 0) > 0 ? 'var(--danger-border)' : 'var(--success-border)'};">
+            <div class="section-heading" style="margin-bottom:6px;">
+              <span>🇩🇰 Official Danish Motorregister (DMR · Synsrapporter · Liens)</span>
+              <span class="inst-tag ${dkDmr.suspiciousMileage || dkDmr.bankruptcy || (dkDmr.debtLiensCount || 0) > 0 ? 'danger' : 'ok'}">${dkDmr.suspiciousMileage ? 'SUSPICIOUS ODO' : dkDmr.debtLiensCount ? `${dkDmr.debtLiensCount} COURT LIEN` : `${dkDmr.inspectionsCount} SYN`}</span>
+            </div>
+            <div class="receipt-row"><span class="receipt-label">DK Plate / Status</span><span class="receipt-val">${escHtml(dkDmr.regNr || '—')} · ${escHtml(dkDmr.status || '—')} · 1st Reg ${escHtml(dkDmr.firstRegDate || '—')}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Inspections &amp; Mileage</span><span class="receipt-val">${dkDmr.inspectionsCount} Synsrapporter · Latest ${dkDmr.latestMileageKm ? `${dkDmr.latestMileageKm.toLocaleString()} km` : '—'} (${escHtml(dkDmr.latestInspectionResult || '—')})</span></div>
+            <div class="receipt-row"><span class="receipt-label">Court Debt Liens &amp; Insurance</span><span class="receipt-val">Liens: ${dkDmr.debtLiensCount || 0} · Bankruptcy: ${dkDmr.bankruptcy ? 'YES' : 'No'}${dkDmr.insuranceCompany ? ` · ${escHtml(dkDmr.insuranceCompany)} (${escHtml(dkDmr.insuranceStatus || '')})` : ''}</span></div>
+            ${dkDmr.euTypeApprovalNumber ? `<div class="receipt-row"><span class="receipt-label">EU Type Approval</span><span class="receipt-val">${escHtml(dkDmr.euTypeApprovalNumber)}</span></div>` : ''}
+          </div>
+        `);
+      }
+      if (seReg) {
+        matchedRegistryCards.push(`
+          <div class="receipt-box" style="background:#FFFFFF;border-color:${seReg.isImported ? 'var(--warn-border)' : 'var(--success-border)'};">
+            <div class="section-heading" style="margin-bottom:6px;">
+              <span>🇸🇪 Official Swedish Transportstyrelsen / Besiktning</span>
+              <span class="inst-tag ${seReg.isImported ? 'warn' : 'ok'}">${seReg.ownersCount ? `${seReg.ownersCount} OWNER${seReg.ownersCount > 1 ? 'S' : ''}` : 'VERIFIED'} · ${seReg.isImported ? 'IMPORTED' : 'DOMESTIC SE'}</span>
+            </div>
+            <div class="receipt-row"><span class="receipt-label">Plate &amp; Traffic Status</span><span class="receipt-val">${escHtml(seReg.plate)} · In Traffic: ${seReg.inTraffic === true ? 'Yes' : seReg.inTraffic === false ? 'No (Deregistered)' : '—'}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Inspection &amp; Odometer Logs</span><span class="receipt-val">${seReg.mileageHistory?.length || 0} readings (latest ${seReg.latestMileageKm != null ? `${seReg.latestMileageKm.toLocaleString()} km` : '—'}) · Valid to ${escHtml(seReg.inspectionValidTo || '—')}</span></div>
+            ${seReg.co2Gkm || seReg.newMsrpSek ? `<div class="receipt-row"><span class="receipt-label">Registry CO₂ / New MSRP</span><span class="receipt-val">${seReg.co2Gkm ? `${seReg.co2Gkm} g/km` : '—'}${seReg.newMsrpSek ? ` · ${seReg.newMsrpSek.toLocaleString()} SEK` : ''}</span></div>` : ''}
+          </div>
+        `);
+      }
+      if (carPass?.active) {
+        matchedRegistryCards.push(`
+          <div class="receipt-box" style="background:#FFFFFF;border-color:${carPass.postAccidentInspectionRequired || carPass.openRecallIndicator ? 'var(--danger-border)' : 'var(--success-border)'};">
+            <div class="section-heading" style="margin-bottom:6px;">
+              <span>🇧🇪 Official Belgian Car-Pass VHR</span>
+              <span class="inst-tag ${carPass.postAccidentInspectionRequired ? 'danger' : 'ok'}">${carPass.postAccidentInspectionRequired ? 'POST-ACCIDENT CHECK REQ' : `${carPass.odometerReadingsCount || 0} KM LOGS`}</span>
+            </div>
+            <div class="receipt-row"><span class="receipt-label">Certified Readings</span><span class="receipt-val">${carPass.odometerReadingsCount || 0} logs · Latest ${(carPass.latestCarPassKm || 0).toLocaleString()} km · 1st Reg ${escHtml(carPass.registration || '—')}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Emissions &amp; Recalls</span><span class="receipt-val">${escHtml(carPass.euroClass || '—')} · ${carPass.co2 != null ? `${carPass.co2} g/km` : '—'}${carPass.carPassUrl ? ` · <a href="${escHtml(carPass.carPassUrl)}" target="_blank" rel="noopener" style="text-decoration:underline;">Open VHR ↗</a>` : ''}</span></div>
+          </div>
+        `);
+      }
+
+      // Country-aware official 1-click links for protected/CAPTCHA national portals
+      const portalButtons = [
+        rep.vin ? `<a href="https://${escHtml(rep.vin.toLowerCase())}.saleshistory.org/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SalesHistory ↗</a>` : '',
+        rep.vin ? `<a href="https://en.bidfax.info/?s=${encodeURIComponent(rep.vin)}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">BidFax ↗</a>` : '',
+        freeLinks.autodnaPreCheck ? `<a href="${escHtml(freeLinks.autodnaPreCheck)}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">autoDNA ↗</a>` : '',
+        freeLinks.carverticalPreCheck ? `<a href="${escHtml(freeLinks.carverticalPreCheck)}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">carVertical ↗</a>` : '',
+        `<a href="${escHtml(freeLinks.deKbaRecalls || 'https://www.kba-online.de/rrdb/buerger/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">DE KBA Recalls ↗</a>`,
+        `<a href="${escHtml(freeLinks.euSafetyGate || 'https://ec.europa.eu/safety-gate-alerts/screen/search')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">EU Safety Gate ↗</a>`,
+        `<a href="${escHtml(freeLinks.dutchRdwGov || 'https://ovi.rdw.nl/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">NL RDW ↗</a>`,
+        `<a href="${escHtml(freeLinks.denmarkDmr || 'https://motorregister.skat.dk/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">DK DMR ↗</a>`,
+        `<a href="${escHtml(freeLinks.swedenCarInfo || 'https://fu-regnr.transportstyrelsen.se/extweb')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SE Registry ↗</a>`,
+        `<a href="https://historiapojazdu.gov.pl/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">PL CEPiK ↗</a>`,
+        `<a href="https://www.kontrolatachometru.cz/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">CZ STK ↗</a>`,
+        `<a href="${escHtml(freeLinks.sloveniaAvtolog || 'https://avtolog.si/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SI Avtolog ↗</a>`,
+        `<a href="${escHtml(freeLinks.franceHistovec || 'https://histovec.interieur.gouv.fr/histovec/acheteur')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">FR HistoVec ↗</a>`,
+        `<a href="${escHtml(freeLinks.italyPortale || 'https://www.ilportaledellautomobilista.it/web/portale-automobilista/verifica-ultima-revisione')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">IT Revisione ↗</a>`,
+        `<a href="${escHtml(freeLinks.spainDgt || 'https://sede.dgt.gob.es/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">ES DGT ↗</a>`,
+        `<a href="https://www.lkf.ee/en/vin-inquiry" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">EE LKF Crash ↗</a>`,
+      ].filter(Boolean).join('');
+
+      // TAB 1: HISTORY & SAFETY (DECLUTTERED, SCANNABLE, HISTORY-FIRST!)
       container.innerHTML = `
-        <div style="display:flex;flex-direction:column;gap:16px;">
+        <div style="display:flex;flex-direction:column;gap:14px;">
 
-          <!-- 01A / COMPOSITE VERDICT & EXECUTIVE SYNTHESIS LEDGER (spitogatos argon & PII style) -->
+          <!-- 1. CONCISE HISTORY VERDICT & KEY TAKEAWAYS -->
           <div class="receipt-box" style="background:#FFFFFF;border:1px solid ${borderCol};padding:14px 16px;">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--border);">
-              <div style="display:flex;align-items:center;gap:14px;min-width:0;flex:1;">
-                <div style="width:56px;height:56px;border-radius:var(--radius-sm);background:${headerBg};border:1px solid ${borderCol};color:${accentCol};font-family:var(--font-mono);font-size:20px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;flex-shrink:0;">
-                  <span>${rep.confidenceScore}</span>
-                  <span style="font-size:9px;font-weight:500;opacity:0.85;">/ 100</span>
-                </div>
-                <div style="min-width:0;flex:1;">
-                  <div class="section-heading" style="margin-bottom:2px;color:${accentCol};">
-                    <span>UNIVERSAL FORENSIC VERDICT · ${rep.totalSourcesChecked || sourcesMatrix.length || 15} MODULES SCANNED IN ${rep.tookMs || 0} MS</span>
-                  </div>
-                  <div style="font-size:15px;font-weight:600;color:var(--fg);letter-spacing:-0.01em;word-break:break-word;">
-                    ${rep.verdictLabel}
-                  </div>
-                  <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--fg-secondary);margin-top:3px;word-break:break-word;">
-                    ${rep.vin
-                      ? vd.checkInfo?.isSyntheticOrMasked
-                        ? `<span style="color:var(--danger);font-weight:600;">MASKED / INVALID-CHECKSUM VIN: ${rep.vin} (${vd.checkInfo.syntheticReason})</span>`
-                        : `VERIFIED VIN: ${rep.vin} (${vd.manufacturerNote || 'ISO 3779'})`
-                      : 'NO PUBLIC VIN IN LISTING HTML — STATUTORY BRACKET RANGE ACTIVE'}
-                    ${rep.licensePlate ? ` · PLATE: ${rep.licensePlate}${plateFor.isPolishIndividualVanityPlate ? ' (Vanity Plate · ' + (plateFor.voivodeship || 'PL') + ')' : ''}` : ''}
-                    ${rep.registrationFullDate ? ` · 1ST REG: ${rep.registrationFullDate}` : ''}
-                  </div>
-                </div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <div style="width:52px;height:52px;border-radius:var(--radius-sm);background:${headerBg};border:1px solid ${borderCol};color:${accentCol};font-family:var(--font-mono);font-size:19px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;flex-shrink:0;">
+                <span>${rep.confidenceScore}</span>
+                <span style="font-size:8.5px;opacity:0.85;">/ 100</span>
+              </div>
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:14.5px;font-weight:700;color:var(--fg);">${escHtml(rep.verdictLabel)}</div>
+                <div style="font-size:12.5px;color:var(--fg-secondary);line-height:1.45;margin-top:3px;">${escHtml(rep.executiveSummary || '')}</div>
               </div>
             </div>
 
-            ${((rep.positiveFactors && rep.positiveFactors.length) || (rep.riskAlerts && rep.riskAlerts.length)) ? `
-              <div class="forensic-signals-grid" style="padding:10px 0;border-bottom:1px solid var(--border);">
-                ${rep.positiveFactors?.length ? `
-                  <div style="display:flex;flex-direction:column;gap:4px;">
-                    <span style="font-family:var(--font-mono);font-size:10px;font-weight:600;color:var(--success);text-transform:uppercase;letter-spacing:0.03em;">✓ Verified Positive Signals (${rep.positiveFactors.length})</span>
-                    <div class="tag-row">
-                      ${rep.positiveFactors.map(s => `<span class="inst-tag ok">${s}</span>`).join('')}
-                    </div>
+            ${(rep.riskAlerts?.length || rep.positiveFactors?.length) ? `
+              <div class="dossier-grid-2" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+                <div>
+                  <div style="font-family:var(--font-mono);font-size:10px;font-weight:700;color:${rep.riskAlerts?.length ? 'var(--danger)' : 'var(--success)'};text-transform:uppercase;margin-bottom:6px;">
+                    ${rep.riskAlerts?.length ? `⚠ Risk &amp; Discrepancy Alerts (${rep.riskAlerts.length})` : '✓ Zero Critical Risk Flags'}
                   </div>
-                ` : ''}
-                ${rep.riskAlerts?.length ? `
-                  <div style="display:flex;flex-direction:column;gap:4px;">
-                    <span style="font-family:var(--font-mono);font-size:10px;font-weight:600;color:var(--danger);text-transform:uppercase;letter-spacing:0.03em;">⚠ Forensic Risk &amp; Contradiction Alerts (${rep.riskAlerts.length})</span>
-                    <div class="tag-row">
-                      ${rep.riskAlerts.map(r => `<span class="inst-tag danger">${r}</span>`).join('')}
-                    </div>
+                  ${rep.riskAlerts?.length
+                    ? `<ul style="margin:0 0 0 16px;padding:0;font-size:12px;line-height:1.45;color:var(--danger);display:flex;flex-direction:column;gap:4px;">${rep.riskAlerts.slice(0, 6).map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>`
+                    : `<div style="font-size:12px;color:var(--fg-secondary);">No salvage lots, theft notices, WOK blocks, or mileage rollbacks detected across open public databases.</div>`}
+                </div>
+                <div>
+                  <div style="font-family:var(--font-mono);font-size:10px;font-weight:700;color:var(--success);text-transform:uppercase;margin-bottom:6px;">
+                    ✓ Verified History Signals (${rep.positiveFactors?.length || 0})
                   </div>
-                ` : ''}
-              </div>
-            ` : ''}
-
-            ${rep.executiveSummary ? `
-              <div style="padding-top:10px;font-size:12.5px;line-height:1.55;color:var(--fg);">
-                <span style="font-family:var(--font-mono);font-size:10.5px;font-weight:600;color:var(--fg-muted);text-transform:uppercase;letter-spacing:0.03em;margin-right:6px;">EXECUTIVE SYNTHESIS:</span>
-                ${rep.executiveSummary}
+                  ${rep.positiveFactors?.length
+                    ? `<ul style="margin:0 0 0 16px;padding:0;font-size:12px;line-height:1.45;color:var(--fg-secondary);display:flex;flex-direction:column;gap:4px;">${rep.positiveFactors.slice(0, 6).map(p => `<li>${escHtml(p)}</li>`).join('')}</ul>`
+                    : `<div style="font-size:12px;color:var(--fg-secondary);">Paste the 17-character VIN in the Tax/Overrides tab to unlock full ISO &amp; OEM verification.</div>`}
+                </div>
               </div>
             ` : ''}
           </div>
 
-          ${contra.hasContradictions && contra.contradictions?.length ? `
-            <!-- 01A-2 / SELLER CLAIM VS. PHYSICAL ARCHIVE CONTRADICTION LIE-DETECTOR -->
-            <div class="receipt-box" style="background:var(--danger-soft);border:1px solid var(--danger-border);padding:12px 14px;">
-              <div class="section-heading" style="color:var(--danger);margin-bottom:6px;">
-                <span>⚠ SELLER CLAIM VS. PHYSICAL ARCHIVE CONTRADICTION AUDIT (${contra.contradictions.length} CONTRADICTION${contra.contradictions.length > 1 ? 'S' : ''} CAUGHT)</span>
-                <span class="inst-tag danger">LIE-DETECTOR TRIGGERED</span>
+          <!-- 2. SALVAGE AUCTION EVIDENCE & PRE-REPAIR CRASH PHOTOS (SHOWN ONLY WHEN HIT!) -->
+          ${(osint.salvageAuctionHits?.length > 0 || contra.hasContradictions || crashPhotos.length > 0) ? `
+            <div class="receipt-box" style="background:var(--danger-soft);border:1px solid var(--danger-border);padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <strong style="font-size:13px;color:var(--danger);">
+                  ⚠ SALVAGE / CONTRADICTION EVIDENCE ${osint.extractedAuctionHouse ? `· ${escHtml(osint.extractedAuctionHouse)} Lot #${escHtml(osint.extractedAuctionLot || '—')}` : ''}
+                </strong>
+                ${osint.salvageAuctionHits?.[0]?.url ? `<a href="${escHtml(osint.salvageAuctionHits[0].url)}" target="_blank" rel="noopener" style="font-size:11.5px;color:var(--danger);font-weight:700;text-decoration:underline;">Open Source Archive ↗</a>` : ''}
               </div>
-              <ul style="margin:0 0 0 18px;padding:0;font-size:12px;line-height:1.5;color:var(--danger);font-weight:500;display:flex;flex-direction:column;gap:4px;">
-                ${contra.contradictions.map(c => `<li>${c}</li>`).join('')}
-              </ul>
+              ${osint.salvageAuctionHits?.length ? `
+                <div style="font-size:12px;color:var(--danger);line-height:1.45;">
+                  ${[
+                    osint.extractedAuctionDamage ? `Damage: <strong>${escHtml(osint.extractedAuctionDamage)}</strong>` : null,
+                    osint.extractedAuctionTitleDoc ? `Title: ${escHtml(osint.extractedAuctionTitleDoc)}` : null,
+                    osint.extractedAuctionFinalBidUsd ? `Final Bid: $${osint.extractedAuctionFinalBidUsd.toLocaleString()}` : null,
+                    osint.extractedAuctionMileage ? `Odometer at Sale: ${escHtml(osint.extractedAuctionMileage)}` : null,
+                    osint.extractedAuctionLocation ? `Yard: ${escHtml(osint.extractedAuctionLocation)}` : null,
+                    osint.extractedAuctionRunAndDrive ? `Condition: ${escHtml(osint.extractedAuctionRunAndDrive)}` : null,
+                  ].filter(Boolean).join(' · ')}
+                </div>
+              ` : ''}
+              ${contra.contradictions?.length ? `
+                <ul style="margin:0 0 0 18px;padding:0;font-size:12px;color:var(--danger);display:flex;flex-direction:column;gap:3px;">
+                  ${contra.contradictions.map(c => `<li>${escHtml(c)}</li>`).join('')}
+                </ul>
+              ` : ''}
+              ${crashPhotos.length > 0 ? `
+                <div class="crash-photos-grid">
+                  ${crashPhotos.slice(0, 8).map(imgUrl => `
+                    <a href="${escHtml(imgUrl)}" target="_blank" rel="noopener" style="display:block;height:78px;border-radius:var(--radius-xs);overflow:hidden;border:1px solid var(--danger-border);background:#000;">
+                      <img src="${escHtml(imgUrl)}" alt="Salvage auction crash photo" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;" />
+                    </a>
+                  `).join('')}
+                </div>
+              ` : ''}
             </div>
           ` : ''}
 
-          <!-- 01B / 2-COLUMN INSTITUTIONAL RECEIPT LEDGERS: SALVAGE/THEFT & ODOMETER/COHORT -->
-          <div class="forensic-two-col-grid">
-
-            <!-- LEFT LEDGER: GLOBAL SALVAGE AUCTION, PAINT DIFF & CONDITION -->
-            <div>
-              <div class="section-heading">
-                <span>01.1 / SALVAGE AUCTIONS, PAINT CONTINUITY &amp; MECHANICAL CONDITION</span>
-                <span class="inst-tag ${(osint.salvageAuctionHits?.length > 0 || osint.skippedDueToSyntheticVin || nf.accidentStatus === 'DAMAGE_DISCLOSED' || sem.colorMismatchAlert) ? 'danger' : 'ok'}">
-                  ${osint.salvageAuctionHits?.length > 0 ? `${osint.extractedAuctionHouse || 'SALVAGE'} LOT #${osint.extractedAuctionLot || 'HIT'}` : osint.skippedDueToSyntheticVin ? 'FAKE / MASKED VIN' : nf.accidentStatus === 'DAMAGE_DISCLOSED' ? 'DAMAGE DISCLOSED' : '0 SALVAGE / THEFT HITS'}
-                </span>
-              </div>
-              <div class="receipt-box">
-                <div class="receipt-row">
-                  <span class="receipt-label">Seller Condition Disclosure</span>
-                  <span class="receipt-val" style="color:${nf.accidentStatus === 'DAMAGE_DISCLOSED' ? 'var(--danger)' : nf.accidentStatus === 'ACCIDENT_FREE_DECLARED' ? 'var(--success)' : 'var(--fg)'};">
-                    ${nf.accidentStatus === 'ACCIDENT_FREE_DECLARED' ? 'Accident-Free Declared (Unfallfrei)' : nf.accidentStatus === 'DAMAGE_DISCLOSED' ? 'Collision / Repaint Disclosed' : 'Unspecified (Verify on Invoice)'}
-                  </span>
-                </div>
-                <div class="receipt-row">
-                  <span class="receipt-label">Market Homologation Spec</span>
-                  <span class="receipt-val" style="color:${nf.isNorthAmericanImport ? 'var(--danger)' : 'var(--success)'};">
-                    ${nf.isNorthAmericanImport ? `US / Canada Re-Import (${(nf.usImportSignals || [])[0] || 'VDS'})` : 'European ECE Specification'}
-                  </span>
-                </div>
-                <div class="receipt-row">
-                  <span class="receipt-label">Copart / IAAI / SalesHistory / BadVIN</span>
-                  <span class="receipt-val" style="color:${osint.salvageAuctionHits?.length > 0 || osint.skippedDueToSyntheticVin ? 'var(--danger)' : 'var(--success)'};">
-                    ${osint.skippedDueToSyntheticVin
-                      ? 'Blocked by Synthetic VIN'
-                      : osint.salvageAuctionHits?.length > 0
-                        ? `${osint.extractedAuctionHouse ? osint.extractedAuctionHouse + ' · ' : ''}${osint.extractedAuctionDamage || 'Salvage Lot Found'}${osint.extractedAuctionLot ? ` (Lot #${osint.extractedAuctionLot})` : ''}`
-                        : osint.searched
-                          ? '0 Lots Matched'
-                          : 'Awaiting 17-Char VIN'}
-                  </span>
-                </div>
-                ${osint.extractedAuctionRunAndDrive || osint.extractedAuctionKeys ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Auction Run &amp; Drive / Keys Present</span>
-                    <span class="receipt-val" style="color:${String(osint.extractedAuctionRunAndDrive || '').startsWith('No') ? 'var(--danger)' : 'var(--fg)'};">
-                      ${osint.extractedAuctionRunAndDrive ? `Run & Drive: ${osint.extractedAuctionRunAndDrive}` : ''}${osint.extractedAuctionKeys ? ` · Keys: ${osint.extractedAuctionKeys}` : ''}
-                    </span>
-                  </div>
-                ` : ''}
-                ${osint.extractedAuctionFinalBidUsd || osint.extractedAuctionRepairCostUsd ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">US Auction Final Bid / Est. Repair Cost</span>
-                    <span class="receipt-val" style="color:var(--danger);">
-                      ${osint.extractedAuctionFinalBidUsd ? `$${osint.extractedAuctionFinalBidUsd.toLocaleString()} Bid` : '—'}
-                      ${osint.extractedAuctionRepairCostUsd ? ` · $${osint.extractedAuctionRepairCostUsd.toLocaleString()} Repair` : ''}
-                      ${osint.extractedAuctionRetailValueUsd ? ` ($${osint.extractedAuctionRetailValueUsd.toLocaleString()} Retail)` : ''}
-                    </span>
-                  </div>
-                ` : ''}
-                ${osint.extractedAuctionTitleDoc || osint.extractedAuctionLocation || osint.extractedAuctionSeller ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Salvage Title Brand, Insurer &amp; Yard</span>
-                    <span class="receipt-val" style="color:var(--danger);">
-                      ${[osint.extractedAuctionTitleDoc, osint.extractedAuctionSeller, osint.extractedAuctionLocation, osint.extractedAuctionSaleDate].filter(Boolean).join(' · ')}
-                    </span>
-                  </div>
-                ` : ''}
-                <div class="receipt-row">
-                  <span class="receipt-label">Exterior Paint Color Continuity</span>
-                  <span class="receipt-val" style="color:${sem.colorMismatchAlert ? 'var(--danger)' : 'var(--success)'};">
-                    ${sem.colorMismatchAlert ? `RESPRAY (${String(sem.auctionColorNorm || osint.extractedAuctionColor || 'ARCHIVE').toUpperCase()} -> ${String(sem.listingColorNorm || rep.inspected?.extractedSpecs?.exteriorColor || 'AD').toUpperCase()})` : 'Consistent with Factory / Archive'}
-                  </span>
-                </div>
-                <div class="receipt-row">
-                  <span class="receipt-label">International Police Stolen Check</span>
-                  <span class="receipt-val" style="color:${osint.stolenRegistryHits?.length > 0 ? 'var(--danger)' : 'var(--success)'};">
-                    ${osint.stolenRegistryHits?.length > 0 ? 'STOLEN BULLETIN MATCHED' : '0 Hits (StolenCars24 + EU)'}
-                  </span>
-                </div>
-              </div>
-
-              ${crashPhotos.length > 0 ? `
-                <div class="receipt-box" style="margin-top:8px;background:var(--danger-soft);border-color:var(--danger-border);">
-                  <div class="section-heading" style="color:var(--danger);margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-                    <span>ARCHIVED PRE-REPAIR SALVAGE AUCTION PHOTOS (${crashPhotos.length} IMAGES · ${osint.extractedAuctionHouse || 'AUCTION'} LOT #${osint.extractedAuctionLot || 'ARCHIVE'})</span>
-                    <div style="display:flex;gap:10px;align-items:center;">
-                      ${osint.extractedAuctionVideoUrl ? `<a href="${osint.extractedAuctionVideoUrl}" target="_blank" rel="noopener" style="color:var(--danger);font-weight:700;text-decoration:underline;">▶ Copart Engine-Run Video (MP4) ↗</a>` : ''}
-                      <a href="${osint.salvageAuctionHits?.[0]?.url || ('https://' + (rep.vin || '').toLowerCase() + '.saleshistory.org/')}" target="_blank" rel="noopener" style="color:var(--danger);text-decoration:underline;">Open Full Archive ↗</a>
-                    </div>
-                  </div>
-                  <div class="crash-photos-grid">
-                    ${crashPhotos.slice(0, 8).map(imgUrl => `
-                      <a href="${imgUrl}" target="_blank" rel="noopener" style="display:block;height:74px;border-radius:var(--radius-xs);overflow:hidden;border:1px solid var(--danger-border);background:#000;">
-                        <img src="${imgUrl}" alt="Salvage auction crash photo" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;" />
-                      </a>
-                    `).join('')}
-                  </div>
-                  ${comparables.length > 0 ? `
-                    <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--danger-border);font-family:var(--font-mono);font-size:10.5px;color:var(--fg-secondary);">
-                      <strong>Comparable US Salvage Lots:</strong> ${comparables.slice(0, 3).map(c => `${c.vin} (${c.mileageKm ? c.mileageKm.toLocaleString() + ' km' : c.mileage || 'N/A'} · ${c.saleDate || c.year || 'Auction'})`).join('  |  ')}
-                    </div>
-                  ` : ''}
-                </div>
-              ` : ''}
+          <!-- 3. CHRONOLOGICAL VEHICLE HISTORY TIMELINE -->
+          <div>
+            <div class="section-heading" style="margin-bottom:8px;">
+              <span>CHRONOLOGICAL VEHICLE HISTORY TIMELINE (${timeline.length} EVENT${timeline.length === 1 ? '' : 'S'})</span>
+              ${(chron.hasTwoPhaseTimeline || chron.rollbackDetected) ? `<span class="inst-tag ${chron.rollbackDetected ? 'danger' : 'warn'}">${chron.rollbackDetected ? 'ODOMETER ROLLBACK' : '2-PHASE US→EU'}</span>` : ''}
             </div>
-
-            <!-- RIGHT LEDGER: TWO-PHASE ODOMETER CHRONOLOGY, PORTAL TELEMETRY & REGISTRIES -->
-            <div>
-              <div class="section-heading">
-                <span>01.2 / ODOMETER CHRONOLOGY, PORTAL TELEMETRY &amp; REGISTRIES</span>
-                <span class="inst-tag ${(odo.mileageDiscrepancyDetected || chron.rollbackDetected || mkt.suspiciouslyLowPrice) ? 'danger' : 'ok'}">
-                  ${chron.milesAsKmFraudDetected ? 'MILES-AS-KM FRAUD (-38%)' : chron.rollbackDetected ? 'ODOMETER ROLLBACK' : (chron.hasTwoPhaseTimeline || chron.twoPhaseTimeline) ? '2-PHASE US->EU TIMELINE' : 'COHORT VERIFIED'}
-                </span>
+            ${timeline.length > 0 ? `
+              <div class="timeline-list">
+                ${timeline.slice(0, 14).map(ev => `
+                  <div class="timeline-item sev-${escHtml(ev.severity || 'info')}">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <strong style="font-size:12.5px;color:var(--fg);">${escHtml(ev.title)}</strong>
+                      <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--fg-muted);">${escHtml(ev.dateLabel || ev.date || '')} · ${escHtml(ev.source || '')}</span>
+                    </div>
+                    ${ev.detail ? `<div style="font-size:11.5px;color:var(--fg-secondary);line-height:1.4;">${escHtml(ev.detail)}</div>` : ''}
+                  </div>
+                `).join('')}
               </div>
-              <div class="receipt-box">
-                <div class="receipt-row">
-                  <span class="receipt-label">Current Odometer &amp; Overall Cadence</span>
-                  <span class="receipt-val">
-                    ${odo.mileageKm ? `${odo.mileageKm.toLocaleString()} km (${(odo.kmPerYear || 0).toLocaleString()} km/yr · ${odo.ageYears || 1} yrs)` : 'Unspecified'}
-                  </span>
-                </div>
-                ${(chron.hasTwoPhaseTimeline || chron.twoPhaseTimeline) ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Phase 1 (US Pre-Crash) &rarr; Phase 2 (EU Rebuild)</span>
-                    <span class="receipt-val" style="color:${chron.rollbackDetected ? 'var(--danger)' : 'var(--warn)'};">
-                      ${chron.milesAsKmFraudDetected
-                        ? `⚠ MILES-AS-KM FRAUD: US ${chron.auctionMiles?.toLocaleString()} mi (${chron.auctionKm?.toLocaleString()} km) listed as ${chron.currentEuKm?.toLocaleString()} km (${chron.postAuctionDeltaKm?.toLocaleString()} km)`
-                        : chron.rollbackDetected
-                          ? `⚠ ROLLBACK: US ${(chron.auctionKm || chron.usAuctionKm)?.toLocaleString()} km (${(chron.auctionMiles || chron.usAuctionMiles)?.toLocaleString()} mi) &rarr; EU ${chron.currentEuKm?.toLocaleString()} km (${chron.postAuctionDeltaKm?.toLocaleString()} km)`
-                          : `US: ${(chron.auctionKm || chron.usAuctionKm)?.toLocaleString()} km (${(chron.auctionMiles || chron.usAuctionMiles)?.toLocaleString()} mi · ${(chron.phase1KmPerYr || chron.phase1KmPerYear)?.toLocaleString()} km/yr) &rarr; EU: +${(chron.postAuctionDeltaKm || chron.phase2DeltaKm)?.toLocaleString()} km (${(chron.phase2KmPerYr || chron.phase2KmPerYear)?.toLocaleString()} km/yr)`}
-                    </span>
-                  </div>
-                ` : osint.extractedAuctionMileage ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Historical US Auction Odometer</span>
-                    <span class="receipt-val" style="color:var(--warn);">${osint.extractedAuctionMileage}</span>
-                  </div>
-                ` : ''}
-                ${plateFor.cepikTriplet ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">3-Key National Registry Triplet (CEPiK / UFG)</span>
-                    <span class="receipt-val" style="color:var(--success);">
-                      Plate: ${plateFor.cepikTriplet.plate} · VIN: ${plateFor.cepikTriplet.vin} · 1st Reg: ${plateFor.cepikTriplet.firstRegistrationDateDmy || plateFor.cepikTriplet.firstRegistrationDateIso || rep.registrationFullDate || 'Verified'}
-                    </span>
-                  </div>
-                ` : rep.licensePlate ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Decoded License Plate</span>
-                    <span class="receipt-val">
-                      ${rep.licensePlate}${plateFor.classification ? ` · ${plateFor.classification}` : ''}
-                    </span>
-                  </div>
-                ` : ''}
-                ${rdw ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Dutch RDW Registry &amp; Odometer Verdict</span>
-                    <span class="receipt-val" style="color:${rdw.odometerVerdict === 'Onlogisch' || rdw.isImportedToNl ? 'var(--warn)' : 'var(--success)'};">
-                      1st Reg: ${rdw.registrationFullDate || '—'}${rdw.isImportedToNl ? ` &rarr; NL Import: ${rdw.nlFirstRegistrationDate} (+${rdw.importLagYears} yrs)` : ''} · Odo: ${rdw.odometerVerdict || '—'}${rdw.odometerExplanationNote ? ` (${rdw.odometerExplanationNote})` : ''} · Catalog €${(rdw.rdwCatalogPriceEur || 0).toLocaleString()}
-                    </span>
-                  </div>
-                ` : ''}
-                ${carPass?.active ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Official Belgian Car-Pass VHR</span>
-                    <span class="receipt-val" style="color:${carPass.postAccidentInspectionRequired || carPass.openRecallIndicator ? 'var(--danger)' : 'var(--success)'};">
-                      ${carPass.euroClass ? `${carPass.euroClass}` : 'Verified'}${carPass.co2 != null ? ` · ${carPass.co2} g/km${carPass.co2Cycle ? ` (${carPass.co2Cycle})` : ''}` : ''}${carPass.registration ? ` · 1st Reg: ${carPass.registration}` : ''}${carPass.odometerReadingsCount ? ` · ${carPass.odometerReadingsCount} logged km readings (latest ${(carPass.latestCarPassKm || 0).toLocaleString()} km)` : ''}${carPass.openRecallIndicator ? ' · ⚠ OPEN RECALL' : ''}${carPass.postAccidentInspectionRequired ? ' · ⚠ POST-ACCIDENT CHECK REQ' : ''}${carPass.carPassUrl ? ` · <a href="${carPass.carPassUrl}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Open VHR ↗</a>` : ''}
-                    </span>
-                  </div>
-                ` : ''}
-                ${adLife.originalCreatedAt || adLife.daysOnMarket != null || adLife.eurotaxCatalogUrn ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Portal Ad Lifecycle &amp; Catalog ID</span>
-                    <span class="receipt-val">
-                      ${adLife.daysOnMarket != null ? `${adLife.daysOnMarket}d on market` : ''}${adLife.originalCreatedAt ? ` (1st: ${adLife.originalCreatedAt.slice(0, 10)}${adLife.relisted ? ` -> Relisted: ${adLife.publishedAt.slice(0, 10)}` : ''})` : ''}${adLife.eurotaxCatalogUrn ? ` · ${adLife.eurotaxCatalogUrn.split(':').pop()}` : ''}
-                    </span>
-                  </div>
-                ` : ''}
-                ${adLife.tradeInMarkupNote ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Seller Trade-In / Swap Valuation Trap</span>
-                    <span class="receipt-val" style="color:var(--warn);">
-                      ${adLife.tradeInMarkupNote}
-                    </span>
-                  </div>
-                ` : ''}
-                ${sellerProf.sellerName || sellerProf.sellerType || sellerProf.address ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">Seller Identity, Tenure &amp; Geo-Coordinates</span>
-                    <span class="receipt-val">
-                      ${[sellerProf.sellerName, sellerProf.sellerType, sellerProf.sellerTenure, sellerProf.address, sellerProf.coordinates ? `[${sellerProf.coordinates.lat}, ${sellerProf.coordinates.lon}]` : null].filter(Boolean).join(' · ')}
-                    </span>
-                  </div>
-                ` : ''}
-                <div class="receipt-row">
-                  <span class="receipt-label">Asking Price vs. 15-Portal EU Median</span>
-                  <span class="receipt-val" style="color:${mkt.suspiciouslyLowPrice ? 'var(--warn)' : 'var(--fg)'};">
-                    ${mkt.euCohortMedianEur ? `€${Number(mkt.priceEur || 0).toLocaleString()} vs €${mkt.euCohortMedianEur.toLocaleString()} (${mkt.priceDeviationPct > 0 ? '+' : ''}${mkt.priceDeviationPct}%)` : 'In line with EU cohort'}
-                  </span>
-                </div>
-                ${vd.nhtsaBuildSheet?.rawFieldCount ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">NHTSA vPIC OEM Build Sheet (${vd.nhtsaBuildSheet.rawFieldCount} Fields)</span>
-                    <span class="receipt-val">
-                      ${[
-                        vd.nhtsaBuildSheet.plantSummary ? `Plant: ${vd.nhtsaBuildSheet.plantSummary}` : null,
-                        vd.nhtsaBuildSheet.engineModel || vd.nhtsaBuildSheet.cylinders ? `${vd.nhtsaBuildSheet.displacementL ? vd.nhtsaBuildSheet.displacementL + 'L ' : ''}${vd.nhtsaBuildSheet.cylinders ? vd.nhtsaBuildSheet.cylinders + '-Cyl ' : ''}${vd.nhtsaBuildSheet.engineModel || ''}` : null,
-                        vd.nhtsaBuildSheet.curbWeightKg ? `Curb ${vd.nhtsaBuildSheet.curbWeightKg} kg` : null,
-                        vd.nhtsaBuildSheet.airbagLocations?.front ? `SRS: Front${vd.nhtsaBuildSheet.airbagLocations.knee ? '+Knee' : ''}${vd.nhtsaBuildSheet.airbagLocations.side ? '+Side/Curtain' : ''}` : null,
-                      ].filter(Boolean).join(' · ')}
-                    </span>
-                  </div>
-                ` : ''}
-                ${vd.epaTelemetry?.co2Gkm || vd.ncapSafetyRating?.overallStars ? `
-                  <div class="receipt-row">
-                    <span class="receipt-label">EPA Lab CO₂ &amp; NCAP 5-Star Crash Telemetry</span>
-                    <span class="receipt-val" style="color:var(--success);">
-                      ${[
-                        vd.epaTelemetry?.co2Gkm ? `EPA: ${vd.epaTelemetry.co2Gkm} g/km CO₂ · ${vd.epaTelemetry.lPer100Km} L/100km (${vd.epaTelemetry.combMpg} MPG)` : null,
-                        vd.ncapSafetyRating?.overallStars ? `NCAP: ${vd.ncapSafetyRating.overallStars}/5★ Overall (Rollover Risk ${vd.ncapSafetyRating.rolloverPossibilityPct ?? '—'}% · ${vd.ncapSafetyRating.investigationsCount || 0} Defect Inv.)` : null,
-                      ].filter(Boolean).join(' · ')}
-                    </span>
-                  </div>
-                ` : ''}
-                <div class="receipt-row">
-                  <span class="receipt-label">Recalls &amp; NHTSA ODI Safety Cohort</span>
-                  <span class="receipt-val" style="color:${(vd.complaintsSummary?.totalComplaintsCount || ownerComplaints.length) > 0 ? 'var(--warn)' : 'var(--fg)'};">
-                    ${recalls.length} Recall(s) · ${vd.complaintsSummary ? `${vd.complaintsSummary.totalComplaintsCount} ODI Complaints (${vd.complaintsSummary.exactVdsYearMatchesCount} Exact VDS Match · ${vd.complaintsSummary.crashIncidentsCount} Crashes · ${vd.complaintsSummary.fireIncidentsCount} Fires)` : `${ownerComplaints.length} ODI Complaint(s)`}
-                  </span>
-                </div>
-                <div class="receipt-row">
-                  <span class="receipt-label">Detected Factory Options (ΑΑΔΕ Α.1043/2025)</span>
-                  <span class="receipt-val" style="color:var(--success);">
-                    ${detOpts.length > 0 ? `${detOpts.length} Options (+€${detOpts.reduce((acc, o) => acc + (o.mid || o.wholesaleEur || 0), 0).toLocaleString()})` : 'Standard Spec'}
-                  </span>
-                </div>
+            ` : `
+              <div class="receipt-box" style="font-size:12px;color:var(--fg-secondary);">
+                No dated national inspection or archive events matched yet. Enter a 17-character VIN or NL/DK/SE plate to pull official timeline events.
               </div>
-
-              <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;">
-                ${rep.vin ? `<a href="https://${rep.vin.toLowerCase()}.saleshistory.org/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">SalesHistory ↗</a>` : ''}
-                ${rep.vin ? `<a href="https://en.bidfax.info/?s=${encodeURIComponent(rep.vin)}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">BidFax ↗</a>` : ''}
-                ${freeLinks.autodnaPreCheck ? `<a href="${freeLinks.autodnaPreCheck}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">autoDNA ↗</a>` : ''}
-                <a href="https://historiapojazdu.gov.pl/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">PL CEPiK (3-Key Ready) ↗</a>
-                <a href="https://www.ufg.pl/infoportal/faces/pages_home-page/Page_4d98135c_14e2b8ace27__7ff1/Page_e17f96a_14e44329891__7ff6" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">PL UFG OC Check ↗</a>
-                <a href="https://www.stolencars24.eu/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">StolenCars24 ↗</a>
-                <a href="https://www.kontrolatachometru.cz/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">CZ STK Odometer ↗</a>
-                <a href="https://ovi.rdw.nl/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 8px;">NL RDW ↗</a>
-              </div>
-            </div>
+            `}
           </div>
 
-          <!-- 01.3 / OPENROUTER SEMANTIC AI ANALYST & BUYER VERIFICATION LEDGER -->
+          <!-- 4. LIVE EU NATIONAL REGISTRY RECORDS (NL RDW / DK DMR / SE REG / BE CAR-PASS) -->
+          ${matchedRegistryCards.length > 0 ? `
+            <div class="dossier-grid-2">
+              ${matchedRegistryCards.join('')}
+            </div>
+          ` : ''}
+
+          <!-- 5. SAFETY RECALLS & DEFECT CAMPAIGNS (5 OFFICIAL AUTHORITIES) -->
           <div>
-            <div class="section-heading">
-              <span>01.3 / OPENROUTER SEMANTIC AI SELLER ANALYST &amp; BUYER CHECKLIST</span>
-              <span class="inst-tag ${sem.colorMismatchAlert || (sem.damageAndRepairs?.length > 0) ? 'danger' : 'ok'}">
-                ${sem.engine === 'openrouter_llm' ? `OPENROUTER · ${sem.model.toUpperCase()} · ${((sem.tookMs || 0)/1000).toFixed(1)}S${sem.costUsd != null ? ` · $${Number(sem.costUsd).toFixed(4)}` : ''}` : '11-LANGUAGE SEMANTIC ENGINE'}
+            <div class="section-heading" style="margin-bottom:8px;">
+              <span>OFFICIAL SAFETY RECALLS &amp; DEFECT NOTICES (EU SAFETY GATE · UK DVSA · NL RDW · US NHTSA · CANADA VRDB)</span>
+              <span class="inst-tag ${vd.criticalDoNotDriveRecallsCount > 0 ? 'danger' : recalls.length > 0 ? 'warn' : 'ok'}">
+                ${recalls.length} RECALL${recalls.length === 1 ? '' : 'S'} · ${vd.ownerComplaintsCount || 0} ODI
               </span>
             </div>
-            <div class="receipt-box" style="background:#FFFFFF;display:flex;flex-direction:column;gap:10px;">
-              ${sem.colorMismatchAlert ? `
-                <div style="background:var(--danger-soft);border:1px solid var(--danger-border);padding:8px 10px;border-radius:var(--radius-xs);color:var(--danger);font-family:var(--font-mono);font-weight:600;font-size:11.5px;">
-                  POST-AUCTION PAINT COLOR DISCREPANCY: ${sem.colorMismatchAlert}
-                </div>
-              ` : ''}
-
-              <div style="font-size:12.5px;line-height:1.5;color:var(--fg);">
-                <span style="font-family:var(--font-mono);font-size:10.5px;font-weight:600;color:var(--fg-muted);text-transform:uppercase;margin-right:6px;">SEMANTIC TRANSLATION &amp; SYNTHESIS:</span>
-                ${sem.englishSummary || 'No extended seller description found on listing.'}
-              </div>
-
-              <div class="forensic-signals-grid">
-                ${sem.damageAndRepairs?.length ? `
-                  <div class="receipt-box" style="background:var(--danger-soft);border-color:var(--danger-border);">
-                    <div class="section-heading" style="color:var(--danger);margin-bottom:4px;"><span>COLLISION &amp; REPAIR DISCLOSURES</span></div>
-                    <ul style="margin:0 0 0 16px;padding:0;font-size:11.5px;color:var(--danger);display:flex;flex-direction:column;gap:3px;">
-                      ${sem.damageAndRepairs.map(d => `<li>${d}</li>`).join('')}
-                    </ul>
+            ${recalls.length > 0 ? `
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                ${recalls.slice(0, 8).map(r => `
+                  <div class="receipt-box" style="background:${r.parkIt || r.parkOutSide || r.openRecall ? 'var(--danger-soft)' : '#FFFFFF'};border-color:${r.parkIt || r.parkOutSide || r.openRecall ? 'var(--danger-border)' : 'var(--border)'};padding:9px 12px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <strong style="font-size:12px;color:var(--fg);">${escHtml(r.campaignNumber)} — ${escHtml(r.component || 'Vehicle System')}</strong>
+                      <div style="display:flex;gap:5px;align-items:center;">
+                        <span class="inst-tag ${r.parkIt || r.parkOutSide || r.openRecall ? 'danger' : ''}" style="font-size:10px;">${escHtml(r.authority || 'Recall')}</span>
+                        ${r.reportDate ? `<span style="font-family:var(--font-mono);font-size:10.5px;color:var(--fg-muted);">${escHtml(r.reportDate)}</span>` : ''}
+                      </div>
+                    </div>
+                    ${r.summary ? `<div style="font-size:11.5px;color:var(--fg-secondary);line-height:1.4;margin-top:4px;">${escHtml(String(r.summary).slice(0, 280))}${String(r.summary).length > 280 ? '…' : ''}</div>` : ''}
+                    ${r.remedy ? `<div style="font-size:11px;color:var(--fg-muted);margin-top:3px;"><strong>Remedy:</strong> ${escHtml(String(r.remedy).slice(0, 200))}</div>` : ''}
                   </div>
-                ` : ''}
-
-                ${sem.maintenanceAndMods?.length ? `
-                  <div class="receipt-box" style="background:var(--success-soft);border-color:var(--success-border);">
-                    <div class="section-heading" style="color:var(--success);margin-bottom:4px;"><span>MAINTENANCE, SERVICE &amp; MODIFICATIONS</span></div>
-                    <ul style="margin:0 0 0 16px;padding:0;font-size:11.5px;color:var(--success);display:flex;flex-direction:column;gap:3px;">
-                      ${sem.maintenanceAndMods.map(m => `<li>${m}</li>`).join('')}
-                    </ul>
-                  </div>
-                ` : ''}
-
-                ${sem.warrantyAndLegalTraps?.length ? `
-                  <div class="receipt-box" style="background:var(--warn-soft);border-color:var(--warn-border);">
-                    <div class="section-heading" style="color:var(--warn);margin-bottom:4px;"><span>WARRANTY, VAT &amp; HOMOLOGATION AUDIT</span></div>
-                    <ul style="margin:0 0 0 16px;padding:0;font-size:11.5px;color:var(--warn);display:flex;flex-direction:column;gap:3px;">
-                      ${sem.warrantyAndLegalTraps.map(w => `<li>${w}</li>`).join('')}
-                    </ul>
-                  </div>
-                ` : ''}
+                `).join('')}
               </div>
-
-              ${sem.buyerQuestions?.length ? `
-                <div class="receipt-box">
-                  <div class="section-heading" style="margin-bottom:4px;"><span>TAILORED PRE-PURCHASE VERIFICATION QUESTIONS FOR THIS SELLER</span></div>
-                  <ol style="margin:0 0 0 18px;padding:0;font-size:11.5px;color:var(--fg);display:flex;flex-direction:column;gap:3px;">
-                    ${sem.buyerQuestions.map(q => `<li>${q}</li>`).join('')}
-                  </ol>
-                </div>
-              ` : ''}
-
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border);font-family:var(--font-mono);font-size:10.5px;color:var(--fg-muted);">
-                <span>${sem.openRouterNote || `ACTIVE MODEL: ${sem.model || 'deepseek/deepseek-v4.1-flash'}`}</span>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%;">
-                  <select id="openRouterModelSelect" style="height:26px;font-size:11px;padding:0 6px;border:1px solid var(--border-input);border-radius:var(--radius-xs);font-family:var(--font-mono);background:#FFFFFF;width:auto;max-width:100%;">
-                    <option value="deepseek/deepseek-v4.1-flash" ${(localStorage.getItem('argon_openrouter_model') || sem.model || 'deepseek/deepseek-v4.1-flash').includes('deepseek-v4.1-flash') ? 'selected' : ''}>deepseek/deepseek-v4.1-flash (~3.4s · $0.0003)</option>
-                    <option value="qwen/qwen3.8-flash" ${(localStorage.getItem('argon_openrouter_model') || sem.model || '').includes('qwen3.8-flash') ? 'selected' : ''}>qwen/qwen3.8-flash (~5.8s · $0.00015)</option>
-                    <option value="xiaomi/mimo-v2.6-flash" ${(localStorage.getItem('argon_openrouter_model') || sem.model || '').includes('mimo-v2.6-flash') ? 'selected' : ''}>xiaomi/mimo-v2.6-flash (~19s · $0.00025)</option>
-                    <option value="xiaomi/mimo-v2.6-pro" ${(localStorage.getItem('argon_openrouter_model') || sem.model || '').includes('mimo-v2.6-pro') ? 'selected' : ''}>xiaomi/mimo-v2.6-pro (Deep Pro)</option>
-                  </select>
-                  <input id="openRouterKeyInput" type="password" placeholder="Optional custom sk-or-v1-... key" value="${localStorage.getItem('argon_openrouter_key') || ''}" style="height:26px;font-size:11px;padding:2px 8px;width:165px;max-width:100%;border:1px solid var(--border-input);border-radius:var(--radius-xs);font-family:var(--font-mono);" />
-                  <button type="button" class="btn-secondary" style="height:26px;padding:0 8px;font-size:11px;" onclick="localStorage.setItem('argon_openrouter_model', document.getElementById('openRouterModelSelect').value); localStorage.setItem('argon_openrouter_key', document.getElementById('openRouterKeyInput').value.trim()); window.runDeepResearchModal();">Switch Model &amp; Re-Scan</button>
-                </div>
+            ` : `
+              <div class="receipt-box" style="font-size:12px;color:var(--success);background:var(--success-soft);border-color:var(--success-border);">
+                ✓ Zero active recall notices matched across EU Safety Gate (RAPEX), UK DVSA, NL RDW, US NHTSA DOT, and Transport Canada.
               </div>
+            `}
+          </div>
+
+          <!-- 6. OFFICIAL PROTECTED GOVERNMENT PORTALS (1-CLICK PRE-FILLED LINKS) -->
+          <div class="receipt-box" style="background:#FFFFFF;padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <span style="font-family:var(--font-mono);font-size:10.5px;font-weight:700;color:var(--fg-muted);text-transform:uppercase;">Official National Portals &amp; Deep-Links (CAPTCHA / Portal-Gated Registries)</span>
+              ${plateFor.cepikTriplet ? `<button type="button" class="btn-secondary" style="height:26px;font-size:10.5px;padding:0 8px;" onclick="copyTextToClipboard('${escHtml(`${plateFor.cepikTriplet.plate} | ${plateFor.cepikTriplet.vin} | ${plateFor.cepikTriplet.firstRegistrationDateDmy || plateFor.cepikTriplet.firstRegistrationDateIso || ''}`)}', 'CEPiK 3-Key Triplet')">Copy PL CEPiK 3-Key</button>` : ''}
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              ${portalButtons}
             </div>
           </div>
 
-          <!-- 01.4 / 12-MODULE UNIVERSAL VEHICLE INTELLIGENCE MATRIX -->
+          <!-- 7. COLLAPSED AUDIT DRAWER (ZERO CLUTTER BY DEFAULT!) -->
           ${sourcesMatrix.length ? `
-            <div>
-              <div class="section-heading">
-                <span>01.4 / ${sourcesMatrix.length}-MODULE UNIVERSAL VEHICLE INTELLIGENCE MATRIX (100% MARKET-AGNOSTIC)</span>
-                <span class="inst-tag ok">${sourcesMatrix.length}/${sourcesMatrix.length} UNIVERSAL MODULES ACTIVE</span>
-              </div>
-              <div class="sources-matrix-grid">
+            <details class="extras-panel">
+              <summary style="cursor:pointer;font-family:var(--font-mono);font-size:11px;font-weight:600;color:var(--fg);display:flex;justify-content:space-between;align-items:center;">
+                <span>All Public Data Sources Checked (${sourcesMatrix.length}/${sourcesMatrix.length} modules · ${rep.tookMs || 0} ms)</span>
+                <span style="color:var(--fg-muted);font-weight:500;">Expand Audit Log ▾</span>
+              </summary>
+              <div class="sources-matrix-grid" style="margin-top:12px;">
                 ${sourcesMatrix.map(s => {
                   const tagCls = s.status === 'ALERT' ? 'danger' : s.status === 'VERIFIED' ? 'ok' : '';
                   const boxBorder = s.status === 'ALERT' ? 'var(--danger-border)' : s.status === 'VERIFIED' ? 'var(--success-border)' : 'var(--border)';
@@ -6243,19 +6399,68 @@
                   return `
                     <div class="receipt-box" style="background:${boxBg};border-color:${boxBorder};padding:8px 10px;display:flex;flex-direction:column;gap:4px;">
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                        <strong style="font-family:var(--font-mono);color:var(--fg);font-size:11px;">${String(s.index).padStart(2, '0')} / ${s.name}</strong>
-                        <span class="inst-tag ${tagCls}" style="font-size:9.5px;padding:1px 5px;">${s.badge}</span>
+                        <strong style="font-family:var(--font-mono);color:var(--fg);font-size:10.5px;">${String(s.index).padStart(2, '0')} / ${escHtml(s.name)}</strong>
+                        <span class="inst-tag ${tagCls}" style="font-size:9.5px;padding:1px 5px;">${escHtml(s.badge)}</span>
                       </div>
-                      <div style="color:var(--fg-secondary);font-size:11px;line-height:1.35;">${s.finding}</div>
+                      <div style="color:var(--fg-secondary);font-size:11px;line-height:1.35;">${escHtml(s.finding)}</div>
                     </div>
                   `;
                 }).join('')}
               </div>
-            </div>
+            </details>
           ` : ''}
 
         </div>
       `;
+
+      // TAB 2: SPECS, EMISSIONS & SELLER (CLEAN 2-COLUMN LAYOUT)
+      if (specsContainer) {
+        specsContainer.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="dossier-grid-2">
+              <div class="receipt-box" style="background:#FFFFFF;">
+                <div class="section-heading" style="margin-bottom:6px;">
+                  <span>OEM Factory Build Sheet (ISO 3779 &amp; NHTSA vPIC)</span>
+                  <span class="inst-tag ${bs?.rawFieldCount ? 'ok' : ''}">${bs?.rawFieldCount ? `${bs.rawFieldCount} FIELDS` : 'BASIC'}</span>
+                </div>
+                <div class="receipt-row"><span class="receipt-label">Make / Model / Year</span><span class="receipt-val">${escHtml([vd.make, vd.model, vd.modelYear].filter(Boolean).join(' ') || '—')}</span></div>
+                <div class="receipt-row"><span class="receipt-label">Manufacturer &amp; Plant</span><span class="receipt-val">${escHtml(bs?.plantSummary || wmiReg?.manufacturerName || vd.originCountry || '—')}</span></div>
+                <div class="receipt-row"><span class="receipt-label">Engine &amp; Drivetrain</span><span class="receipt-val">${escHtml([bs?.displacementL ? `${bs.displacementL}L` : vd.cc ? `${vd.cc} cc` : null, bs?.cylinders ? `${bs.cylinders}-cyl` : null, bs?.engineModel, bs?.driveType].filter(Boolean).join(' · ') || '—')}</span></div>
+                <div class="receipt-row"><span class="receipt-label">Transmission / Steering</span><span class="receipt-val">${escHtml([bs?.transmissionStyle, bs?.steeringLocation].filter(Boolean).join(' · ') || 'LHD Continental EU')}</span></div>
+                <div class="receipt-row"><span class="receipt-label">Detected Factory Options</span><span class="receipt-val">${detOpts.length ? `${detOpts.length} options (+€${detOpts.reduce((a, o) => a + (o.mid || o.wholesaleEur || 0), 0).toLocaleString()})` : 'Standard spec'}</span></div>
+              </div>
+
+              <div class="receipt-box" style="background:#FFFFFF;">
+                <div class="section-heading" style="margin-bottom:6px;">
+                  <span>Official Emissions (EU WLTP / EPA) &amp; Crash Safety</span>
+                  ${ncap?.overallStars ? `<span class="inst-tag ok">${ncap.overallStars}★ NCAP</span>` : ''}
+                </div>
+                <div class="receipt-row"><span class="receipt-label">FR Govt ADEME EU WLTP</span><span class="receipt-val">${ademe?.co2MinGkm ? `${ademe.co2MinGkm}${ademe.co2MaxGkm && ademe.co2MaxGkm !== ademe.co2MinGkm ? `–${ademe.co2MaxGkm}` : ''} g/km · ${ademe.lPer100Min || '—'} L/100km` : 'Not in current ADEME trim set'}</span></div>
+                <div class="receipt-row"><span class="receipt-label">US EPA Laboratory CO₂</span><span class="receipt-val">${epa?.co2Gkm ? `${epa.co2Gkm} g/km · ${epa.lPer100Km} L/100km (${epa.combMpg} MPG)` : '—'}</span></div>
+                <div class="receipt-row"><span class="receipt-label">NHTSA NCAP Crash Test</span><span class="receipt-val">${ncap?.overallStars ? `${ncap.overallStars}/5★ Overall (Front ${ncap.frontCrashStars || '—'}★ · Side ${ncap.sideCrashStars || '—'}★ · Rollover ${ncap.rolloverPossibilityPct ?? '—'}%)` : 'Not tested by US NCAP'}</span></div>
+                <div class="receipt-row"><span class="receipt-label">EU Price vs. Cohort Median</span><span class="receipt-val">${mkt.euCohortMedianEur ? `€${Number(mkt.priceEur || 0).toLocaleString()} vs €${mkt.euCohortMedianEur.toLocaleString()} (${mkt.priceDeviationPct > 0 ? '+' : ''}${mkt.priceDeviationPct}%)` : 'In line with cohort'}</span></div>
+                <div class="receipt-row"><span class="receipt-label">Seller &amp; Ad Lifecycle</span><span class="receipt-val">${escHtml([sellerProf.sellerName || sellerProf.sellerType, adLife.daysOnMarket != null ? `${adLife.daysOnMarket}d on market` : null].filter(Boolean).join(' · ') || '—')}</span></div>
+              </div>
+            </div>
+
+            <div class="receipt-box" style="background:#FFFFFF;display:flex;flex-direction:column;gap:10px;">
+              <div class="section-heading" style="margin-bottom:0;">
+                <span>Seller Disclosure Analysis &amp; Pre-Purchase Questions</span>
+                <span class="inst-tag ${nf.accidentStatus === 'DAMAGE_DISCLOSED' ? 'danger' : 'ok'}">${nf.accidentStatus === 'ACCIDENT_FREE_DECLARED' ? 'UNFALLFREI DECLARED' : nf.accidentStatus === 'DAMAGE_DISCLOSED' ? 'DAMAGE DISCLOSED' : 'STANDARD DISCLOSURE'}</span>
+              </div>
+              <div style="font-size:12.5px;line-height:1.5;color:var(--fg);">${escHtml(sem.englishSummary || 'No extended seller description found on listing.')}</div>
+              ${sem.buyerQuestions?.length ? `
+                <div>
+                  <div style="font-family:var(--font-mono);font-size:10px;font-weight:700;color:var(--fg-muted);text-transform:uppercase;margin-bottom:4px;">Suggested Questions to Send Seller</div>
+                  <ol style="margin:0 0 0 18px;padding:0;font-size:12px;color:var(--fg-secondary);display:flex;flex-direction:column;gap:3px;">
+                    ${sem.buyerQuestions.map(q => `<li>${escHtml(q)}</li>`).join('')}
+                  </ol>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }
     }
 
     document.getElementById('runDeepResearchBtn')?.addEventListener('click', () => runDeepResearchModal());
@@ -6663,13 +6868,14 @@
       const container = document.getElementById('radarResultsContainer');
       const modelsRaw = document.getElementById('radarModelsInput').value.trim();
       btn.disabled = true;
-      btn.textContent = 'Scanning 23 Portals Across Watchlist…';
+      const pCount = ALL_PORTALS.length || 30;
+      btn.textContent = `Scanning ${pCount} Portals Across Watchlist…`;
       container.innerHTML = `
         <div class="receipt-box" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <div style="display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--fg);">
               <span class="autosave-dot"></span>
-              <span>Scanning 23 European Portals for [${modelsRaw}] vs. Greek Domestic (car.gr) Floor…</span>
+              <span>Scanning ${pCount} European Portals for [${escHtml(modelsRaw)}] vs. Greek Domestic (car.gr) Floor…</span>
             </div>
             <span class="inst-tag ok">LIVE RADAR SCAN</span>
           </div>
@@ -6831,9 +7037,10 @@
     document.getElementById('closeCompareModalBtn').addEventListener('click', () => compareModal.classList.remove('open'));
 
     document.getElementById('openCustomCalcBtn').addEventListener('click', () => {
+      window._activeDossierVerdictHtml = null;
       const acc = document.getElementById('customSpecsAccordion');
       if (acc) acc.open = true;
-      // If user has searched a different model in the sidebar, sync the calculator title & specs to match
+      switchDossierTab('tax');
       const activeSearchQuery = (document.getElementById('qInput')?.value || '').trim();
       const currentCalcTitle = (document.getElementById('calcTitle')?.value || '').trim();
       if (activeSearchQuery && (!currentCalcTitle || currentCalcTitle === 'BMW i8 Coupe') && !/bmw\s*i8/i.test(activeSearchQuery)) {
@@ -6994,6 +7201,7 @@
       lockWorkspaceUI();
     }
 
+    loadPortalRegistry();
     initWorkspaceAuth();
 
     // --- Floating Back-to-Top Pill for Long Cohorts (Desktop & Mobile) ---

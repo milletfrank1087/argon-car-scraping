@@ -16,6 +16,11 @@ import {
   applyArbitrageFields,
   deduplicateListings,
   getFxRate,
+  PORTAL_CATALOG,
+  EU27_COUNTRY_CODES,
+  isEu27Listing,
+  normalizeEuCountryCode,
+  getActiveMarketplaceTasks,
 } from './server.mjs';
 import { calculateGreekImport } from './greek-import-calc.mjs';
 import {
@@ -27,6 +32,7 @@ import {
   detectDamagedOrSalvage,
   extractVinsFromText,
   scanHtmlForVinAndSpecs,
+  parseEuSafetyGateXml,
 } from './vin-decoder.mjs';
 
 const tests = [];
@@ -714,6 +720,173 @@ test('scanHtmlForVinAndSpecs isolates Kleinanzeigen representativeOfPage:false a
   const bzRes = await scanHtmlForVinAndSpecs(bazosHtml);
   assert.equal(bzRes.vin, null);
   assert.equal(bzRes.crashed, false);
+});
+
+test('detectDamagedOrSalvage handles multi-word negations ("není stočené ani bourané", "keine Vorbesitzer und Unfallschäden")', () => {
+  assert.equal(detectDamagedOrSalvage('auto bylo dovezené z Nizozemska, není stočené ani bourané – Cebia OK'), false);
+  assert.equal(detectDamagedOrSalvage('VOZIDLO NEBYLO V MINULOSTI HAVAROVANÉ, auto nebylo nikdy v minulosti havarované'), false);
+  assert.equal(detectDamagedOrSalvage('1. Hand, keine Vorbesitzer und Unfallschäden, unfall- und schadenfrei'), false);
+  assert.equal(detectDamagedOrSalvage('Nikdy nebolo búrané, žiadne poškodenie, żadnych uszkodzeń'), false);
+  assert.equal(detectDamagedOrSalvage('Pojazdne, lehce bourané na levý bok'), true);
+  assert.equal(detectDamagedOrSalvage('Vozidlo je havarované na zadní část'), true);
+});
+
+test('isRelevantVehicleListing rejects WTB/parts ads while preserving trim names like Porsche 911 Turbo', () => {
+  assert.equal(
+    isRelevantVehicleListing(
+      car({ marketplace: 'auto.bazos.cz', country: 'CZ', title: 'Koupím VW Golf 7 GTI do 15000 EUR', priceEur: 14000 }),
+      'vw golf gti'
+    ),
+    false
+  );
+  assert.equal(
+    isRelevantVehicleListing(
+      car({ marketplace: 'auto.bazos.cz', country: 'CZ', title: 'Motor s převodovkou VW Golf 7 GTI', priceEur: 3200 }),
+      'vw golf gti'
+    ),
+    false
+  );
+  assert.equal(
+    isRelevantVehicleListing(
+      car({ marketplace: 'autoscout24.com', country: 'DE', title: 'Porsche 911 Turbo S Coupe PDK', priceEur: 165000 }),
+      'porsche 911 turbo'
+    ),
+    true
+  );
+});
+
+test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarity and preserves target attributes', async () => {
+  const kaHtml = `
+    <html><body>
+      <h1 id="viewad-title">Toyota Yaris Hybrid</h1>
+      <div id="viewad-details"><span>VIN: VNKKD3D350A114418</span></div></div>
+      <p id="viewad-description-text">Unfallfrei, top gepflegt.</p>
+      <div id="viewad-similarity">
+        <div>Similar ad: Unfallwagen Totalschaden WVWZZZCD1PW123456</div>
+      </div>
+    </body></html>
+  `;
+  const res = await scanHtmlForVinAndSpecs(kaHtml);
+  assert.equal(res.vin, 'VNKKD3D350A114418');
+  assert.equal(res.crashed, false);
+});
+
+test('PORTAL_CATALOG registers strictly EU-27 portals (54 total, zero UK/CH/NO)', () => {
+  assert.equal(PORTAL_CATALOG.length, 54);
+  for (const p of PORTAL_CATALOG) {
+    assert.ok(p.country === 'EU' || EU27_COUNTRY_CODES.has(p.country), `Non-EU portal country: ${p.id} (${p.country})`);
+    assert.ok(!/\.(?:co\.uk|uk|ch|no)$/i.test(p.id), `Non-EU portal domain: ${p.id}`);
+  }
+  const dwaIds = PORTAL_CATALOG.filter((p) => p.id.startsWith('dasweltauto.')).map((p) => p.id).sort();
+  assert.deepEqual(dwaIds, [
+    'dasweltauto.at',
+    'dasweltauto.bg',
+    'dasweltauto.cz',
+    'dasweltauto.hr',
+    'dasweltauto.hu',
+    'dasweltauto.ro',
+    'dasweltauto.si',
+    'dasweltauto.sk',
+  ]);
+  const tasks = getActiveMarketplaceTasks('bmw i8');
+  assert.equal(tasks.length, PORTAL_CATALOG.length);
+});
+
+test('isEu27Listing strictly blocks UK, Switzerland, Norway, US and non-EU hosts', () => {
+  assert.equal(normalizeEuCountryCode('COUNTRY_GERMANY'), 'DE');
+  assert.equal(normalizeEuCountryCode('COUNTRY_SWITZERLAND'), 'CH');
+  assert.equal(normalizeEuCountryCode('UK'), 'GB');
+  assert.equal(isEu27Listing({ country: 'DE', url: 'https://www.autoscout24.de/offers/1' }), true);
+  assert.equal(isEu27Listing({ country: 'SE', url: 'https://www.blocket.se/mobility/item/1' }), true);
+  assert.equal(isEu27Listing({ country: 'DK', url: 'https://www.dba.dk/mobility/item/1' }), true);
+  assert.equal(isEu27Listing({ country: 'CH', url: 'https://www.autoscout24.com/offers/1' }), false);
+  assert.equal(isEu27Listing({ country: 'GB', url: 'https://www.autoscout24.com/offers/1' }), false);
+  assert.equal(isEu27Listing({ country: 'NO', url: 'https://www.finn.no/mobility/item/1' }), false);
+  assert.equal(isEu27Listing({ country: 'EU', url: 'https://www.autotrader.co.uk/car-details/1' }), false);
+  const cyCar = { country: 'CY', url: 'https://www.car.com.cy/1' };
+  assert.equal(isEu27Listing(cyCar), true);
+  assert.equal(cyCar.isRhdMarket, true);
+});
+
+test('isRelevantVehicleListing enforces generation boundaries on corvette c8 and porsche 911 992', () => {
+  assert.equal(
+    isRelevantVehicleListing(car({ title: 'Chevrolet Corvette C8 Stingray 6.2 V8', year: 2022, priceEur: 95000 }), 'corvette c8'),
+    true
+  );
+  assert.equal(
+    isRelevantVehicleListing(car({ title: 'Chevrolet Corvette Stingray 3LT', year: 2023, priceEur: 102000 }), 'corvette c8'),
+    true
+  );
+  assert.equal(
+    isRelevantVehicleListing(car({ title: 'Chevrolet Corvette C7 Stingray 6.2 V8', year: 2016, priceEur: 55000 }), 'corvette c8'),
+    false
+  );
+  assert.equal(
+    isRelevantVehicleListing(car({ title: 'Chevrolet Corvette Stingray Coupe', year: 2015, priceEur: 52000 }), 'corvette c8'),
+    false
+  );
+  assert.equal(
+    isRelevantVehicleListing(car({ title: 'Porsche 911 Carrera S 991', year: 2014, priceEur: 85000 }), 'porsche 911 992'),
+    false
+  );
+  assert.equal(
+    isRelevantVehicleListing(car({ title: 'Porsche 911 Carrera S PDK', year: 2021, priceEur: 125000 }), 'porsche 911 992'),
+    true
+  );
+});
+
+test('parseEuSafetyGateXml extracts Motor vehicles notifications and ignores toys/electronics', () => {
+  const xml = `
+    <Safety-Gate>
+      <notifications>
+        <caseNumber>SR/03643/26</caseNumber>
+        <publicationDate>08-12-2026</publicationDate>
+        <category><![CDATA[Motor vehicles]]></category>
+        <product><![CDATA[Passenger car]]></product>
+        <brand><![CDATA[Citroën]]></brand>
+        <name><![CDATA[C3 V5]]></name>
+        <type_numberOfModel><![CDATA[e2*2018/858*00035*10]]></type_numberOfModel>
+        <riskType><![CDATA[Injuries]]></riskType>
+        <danger><![CDATA[Brake pedal linkage pin defect]]></danger>
+        <reference><![CDATA[https://ec.europa.eu/safety-gate-alerts/screen/webReport/alertDetail/10119651]]></reference>
+      </notifications>
+      <notifications>
+        <caseNumber>SR/99999/26</caseNumber>
+        <category><![CDATA[Toys]]></category>
+        <brand><![CDATA[ToyCar]]></brand>
+      </notifications>
+    </Safety-Gate>
+  `;
+  const items = parseEuSafetyGateXml(xml);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].caseNumber, 'SR/03643/26');
+  assert.equal(items[0].publicationDate, '2026-12-08');
+  assert.equal(items[0].brand, 'Citroën');
+  assert.equal(items[0].typeApproval, 'e2*2018/858*00035*10');
+});
+
+test('scanHtmlForVinAndSpecs extracts Nordic <dt>/<dd> VIN + Plate cleanly without throwing', async () => {
+  const seHtml = `
+    <html><body>
+      <h1>BMW i8 Coupé</h1>
+      <dl>
+        <dt>Chassinummer</dt><dd>WBY2Z21060V345933</dd>
+        <dt>Registreringsnummer</dt><dd>GRE63T</dd>
+        <dt>Modellår</dt><dd>2015</dd>
+        <dt>Säten</dt><dd>4</dd>
+      </dl>
+    </body></html>
+  `;
+  const res = await scanHtmlForVinAndSpecs(seHtml);
+  assert.equal(res.vin, 'WBY2Z21060V345933');
+  assert.equal(res.licensePlate, 'GRE63T');
+  assert.equal(res.registration, '2015');
+  assert.equal(res.seats, 4);
+  // Also verify pages without licensePlate never throw
+  const plainHtml = '<html><body><h1>BMW i8</h1><p>Clean car unfallfrei</p></body></html>';
+  const res2 = await scanHtmlForVinAndSpecs(plainHtml);
+  assert.equal(res2.licensePlate, null);
+  assert.equal(res2.crashed, false);
 });
 
 // ---------------------------------------------------------------- runner

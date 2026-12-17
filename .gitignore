@@ -6,4 +6,5 @@ node_modules/
 /*.jpg
 lessons.md
 .quota-usage.json
+eu-safety-gate-cache.json
 
