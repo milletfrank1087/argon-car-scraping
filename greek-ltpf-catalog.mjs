@@ -56,7 +56,7 @@ export const GREEK_IMPORTER_PORTALS = {
  * Computes the combined statutory multiplier `k = (1 + co2Adj) * (1 - exemptionShare)`
  * applied to the 6-bracket progressive base tax for a new passenger car in Greece.
  */
-export function getNewCarTaxMultiplier({ co2 = 135, fuel = 'petrol', cycle = 'wltp', clearanceDate = '2026-10-18' } = {}) {
+export function getNewCarTaxMultiplier({ co2 = 135, fuel = 'petrol', cycle = 'wltp', clearanceDate = new Date().toISOString().slice(0, 10) } = {}) {
   const f = String(fuel || 'petrol').toLowerCase();
   if (f === 'electric' || f === 'hydrogen') {
     return { k: 0, co2Factor: 0, exemptionShare: 1.0, icisCode: 'V30', cycle };

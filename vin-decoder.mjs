@@ -14,6 +14,34 @@ import {
   inferBodyClass,
 } from './greek-import-calc.mjs';
 
+let decoderFxRates = {
+  EUR: 1,
+  CZK: 24.495,
+  PLN: 4.4565,
+  RON: 5.3492,
+  CHF: 0.9302,
+  GBP: 0.83848,
+  SEK: 11.3355,
+  NOK: 10.76,
+  HUF: 365.68,
+  DKK: 7.4758,
+  USD: 1.0711,
+};
+
+export function setFxRates(nextRates = {}) {
+  for (const [k, v] of Object.entries(nextRates || {})) {
+    const num = Number(v);
+    if (Number.isFinite(num) && num > 0) {
+      decoderFxRates[String(k).toUpperCase()] = num;
+    }
+  }
+}
+
+export function getFxRate(currencyCode = 'EUR') {
+  const c = String(currencyCode || 'EUR').toUpperCase();
+  return decoderFxRates[c] || 1;
+}
+
 /**
  * Decrypts OLX Group Motors (`otomoto.pl`, `autovit.ro`, `standvirtual.com`)
  * AES-256-GCM encrypted fields (`vin`, `date_registration`, `registration`)
@@ -57,6 +85,261 @@ export async function decryptOlxField(encrypted, adId) {
 }
 
 /**
+ * Detects accident/crash/salvage/non-runner/engine-failure disclosures across 12 European languages
+ * while safely ignoring negations ("unfallfrei", "bezwypadkowy", "schadevrij", "nehavarované", "ατρακάριστο").
+ */
+export function detectDamagedOrSalvage(text = '') {
+  if (!text) return false;
+  const s = String(text)
+    // Multi-word compound negations across CZ/SK/DE/PL/NL/IT/FR/ES/PT/RO/EN/EL
+    .replace(
+      /(?<![\p{L}\p{N}_])(?:unfall-\s*(?:und|u\.?|&)\s+\p{L}+frei\p{L}*|kein(?:e|en|er|es|em)?\s+(?:\p{L}+\s+){0,3}(?:unfall\p{L}*|sch[aä]d\p{L}*|besch[aä]dig\p{L}*|m[aä]ngel\p{L}*|vorsch[aä]d\p{L}*)|ohne\s+(?:\p{L}+\s+){0,2}(?:unfall\p{L}*|sch[aä]d\p{L}*|vorsch[aä]d\p{L}*|m[aä]ngel\p{L}*)|frei\s+von\s+(?:unfall\p{L}*|sch[aä]d\p{L}*|m[aä]ngel\p{L}*)|[zž][aá]dn(?:[ýy]ch|e)\s+(?:uszkodz|po[sš]koz|nehod)\p{L}*|nie\s+(?:\p{L}+\s+){0,2}(?:uszkodz|powypadk|wypadk)\p{L}*|geen\s+(?:\p{L}+\s+){0,2}schade\p{L}*|zonder\s+(?:\p{L}+\s+){0,2}schade\p{L}*|nikdy\s+(?:ne)?(?:havarov|b(?:ou|[uú])r|po[sš]kozen|po[sš]koden)\p{L}*|ne(?:byl[aoi]?|bolo|jsou|jsme|m[aá])\s+(?:nikdy\s+|nijak\s+)?(?:ne)?(?:havarov|b(?:ou|[uú])r|po[sš]koz)\p{L}*|nen[ií]\s+(?:\p{L}+\s+){0,4}(?:havarov|b(?:ou|[uú])r|po[sš]koz)\p{L}*|ani\s+(?:ne)?(?:havarov|b(?:ou|[uú])r|po[sš]koz)\p{L}*|bez\s+(?:\p{L}+\s+){0,2}(?:uszkodz|wypadk|szk[oó]d|nehod|hav[aá]ri|po[sš]kozen|po[sš]koden|b(?:ou|[uú])r)\p{L}*)(?![\p{L}\p{N}_])/giu,
+      ' '
+    );
+  // Strip negated clean phrases across 12 EU languages first so "nieuszkodzony", "nikdy havarované",
+  // "non accidentée", "kein Unfallschaden", "senza incidenti", "ατρακάριστο" never false-positive.
+  // Use Unicode-aware lookarounds (?<![\p{L}\p{N}_]) instead of ASCII \b so accented/Greek words match cleanly.
+  const cleaned = s.replace(
+    /(?<![\p{L}\p{N}_])(?:unfall[- ]*(?:frei|schadensfrei)\p{L}*|ohne\s+(?:unfall|schad|m[aä]ngel)\p{L}*|kein(?:e|en|er)?\s+(?:unfall|schad|m[aä]ngel)\p{L}*|nicht\s+(?:besch[aä]digt|verunfallt|havar\p{L}*)|bezwypadkow\p{L}*|bez\s+(?:uszkodz|wypadk|szk[oó]d|nehod|hav[aá]ri|po[sš]kozen|bour)\p{L}*|nieuszkodzon\p{L}*|nie\s+(?:jest\s+|by[lł]\p{L}*\s+)?(?:uszkodz|wypadk)\p{L}*|nigdy\s+(?:nie\s+)?(?:uszkodz|wypadk)\p{L}*|schadevrij\p{L}*|ongevalvrij\p{L}*|geen\s+schade|zonder\s+schade|nooit\s+schade|niet\s+beschadigd|nehavarovan\p{L}*|nebouran\p{L}*|neb[uú]ran\p{L}*|nepo[sš]kozen\p{L}*|nikdy\s+(?:ne)?(?:havarov|b[oú]ran|po[sš]kozen)\p{L}*|nebyl[ao]?\s+(?:nikdy\s+)?(?:havarov|b[oú]ran|po[sš]kozen)\p{L}*|f[aă]r[aă]\s+(?:accident|daun|avari)\p{L}*|nu\s+a\s+fost\s+(?:accidentat|avariat)\p{L}*|senza\s+(?:incident|sinistr|dann)\p{L}*|nessun\s+(?:incidente|sinistro|danno)|mai\s+(?:incidentat|sinistrat|avariat|accidentat)\p{L}*|non[- ]?(?:incidentat|accident[eé]|sinistr[eé]|danneggiat)\p{L}*|pas\s+(?:accident[eé]|sinistr[eé])\p{L}*|aucun\s+(?:accident|sinistre)|sans\s+accident|jamais\s+(?:accident[eé]|sinistr[eé])\p{L}*|sin\s+(?:accidentes?|siniestros?|golpes?|da[nñ]os?)|nunca\s+(?:accidentad|siniestrad|batid)\p{L}*|sem\s+(?:acidentes?|sinistros?|danos?)|n[aã]o\s+(?:sinistrad|accidentad|batid)\p{L}*|accident[- ]free|no\s+(?:accidents?|damage)|not\s+(?:damaged|crashed|accident\p{L}*)|never\s+(?:damaged|crashed|in\s+an\s+accident)|ατρακ[αά]ριστ\p{L}*|δεν\s+(?:έχει\s+|εχει\s+)?τρακαρ\p{L}*|χωρ[ιί]ς\s+(?:ζημ[ιί]|τρακαρ|ατ[υύ]χ)\p{L}*)(?![\p{L}\p{N}_])/giu,
+    ' '
+  );
+  return /(?<![\p{L}\p{N}_])(?:unfallwagen|unfallschaden|unfallfahrzeug|totalschaden|motorschaden|getriebeschaden|hagelschaden|bastlerfahrzeug|nicht\s+fahrbereit|teiletr[aä]ger|auto\s+incidentat[aeo]|incidentat[aoie]|sinistrat[aoie]|danneggiat[aoie]|non\s+marciante|motore\s+(?:fuso|rotto)|per\s+pezzi|salvage\s+title|crash\s+damaged|accident\s+damaged|non[- ]runner|cat\s*[sn](?![\p{L}\p{N}_])|write[- ]off|for\s+parts|engine\s+failure|gearbox\s+failure|accident[eé]e?|sinistr[eé]e?|moteur\s+hs|bo[iî]te\s+hs|non\s+roulant|pour\s+pi[eè]ces|uszkodzon[yae]|powypadkow[yae]|po\s+wypadku|na\s+cz[eę][sś]ci|schadeauto|schadevoertuig|met\s+schade|motorschade|total\s+loss|siniestrad[oa]|accidentad[oa]|averiad[oa]|motor\s+roto|sinistrad[oa]|batid[oa]|para\s+pe[çc]as|bouran[ýáé]|havarovan[ýáé]|po[sš]kozen[ýáé]|na\s+n[aá]hradn[ií]\s+d[ií]ly|avariat[aă]?|pentru\s+piese|τρακαρισμ[εέ]ν\p{L}*|για\s+ανταλλακτικ[αά])(?![\p{L}\p{N}_])/iu.test(
+    cleaned
+  );
+}
+
+/**
+ * Safely parses displacement in cc from strings like "1 499 cm3", "1,984 cm³", "1998 ccm", "2.0 l", or numbers.
+ * Never appends the trailing "3" from "cm3" (fixes the 14993cc / 19843cc OLX bug).
+ */
+export function parseDisplacementCc(raw) {
+  if (raw == null || raw === '') return null;
+  const repairCorruptedCm3 = (val) => {
+    if (val >= 10000 && val <= 99999 && Math.round(val) % 10 === 3) {
+      const unwrapped = Math.floor(Math.round(val) / 10);
+      if (unwrapped >= 500 && unwrapped <= 9000) return unwrapped;
+    }
+    return Math.round(val);
+  };
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 49) return null;
+    const fixed = repairCorruptedCm3(raw);
+    return fixed >= 49 && fixed <= 16500 ? fixed : null;
+  }
+  const rawStr = String(raw).trim();
+  const literM = rawStr.match(/^(\d[.,]\d)\s*(?:l|ltr|liter|litre)s?\b/i);
+  if (literM) {
+    const ccFromL = Math.round(Number(literM[1].replace(',', '.')) * 1000);
+    if (ccFromL >= 500 && ccFromL <= 9500) return ccFromL;
+  }
+  const s = rawStr
+    .replace(/cm\s*3\b|cm³|ccm|cc\b|m\s*3\b|m³|κ\.?εκ\.?/gi, ' ')
+    .replace(/¹|²|³/g, '')
+    .trim();
+  const m = s.match(/(\d[\d\s.,]{1,6})/);
+  if (!m) return null;
+  const digits = m[1].replace(/[^\d]/g, '');
+  if (!digits) return null;
+  const val = repairCorruptedCm3(Number(digits));
+  return val >= 49 && val <= 16500 ? val : null;
+}
+
+/**
+ * Concurrency-safe, comprehensive 17-character VIN extractor.
+ * Extracts:
+ *  1) Structured JSON VIN fields (vin, vehicleIdentificationNumber, chassisNumber, offerReference)
+ *  2) Explicitly labeled VINs in 12 European languages (including spaced/hyphenated VINs)
+ *  3) Unlabeled free-text VINs verified against the 220+ global WMI_DATABASE + anti-hash heuristics
+ *  4) Split-VIN overlap reconstruction (prefix 11-16 chars + overlapping tail 6-10 chars -> 17 chars)
+ */
+export function extractVinsFromText(text = '', { rawHtml = '' } = {}) {
+  const candidates = [];
+  const seen = new Set();
+  const add = (raw, requireKnownWmi = false) => {
+    const cleaned = cleanVin(raw);
+    if (!cleaned || seen.has(cleaned)) return;
+    // Reject obvious hex hashes / non-VIN tokens: real VINs almost always have >=3 digits and at least 1 letter in pos 1-3 or 1-11
+    const digitCount = (cleaned.match(/\d/g) || []).length;
+    const letterCount = (cleaned.match(/[A-Z]/g) || []).length;
+    if (digitCount < 3 || letterCount < 2) return;
+    // Reject pure lowercase-origin hex strings (all [0-9A-F]) unless known WMI or explicitly labeled with non-hex context
+    const isAllHex = /^[0-9A-F]{17}$/.test(cleaned);
+    const hasKnownWmi = Boolean(WMI_DATABASE[cleaned.slice(0, 3)] || WMI_DATABASE[cleaned.slice(0, 2)]);
+    if (isAllHex && !hasKnownWmi) return;
+    if (requireKnownWmi && !hasKnownWmi) return;
+    // Reject common English/German/HTML 17-letter words accidentally matching when unlabeled
+    if (requireKnownWmi && !/\d{3,}/.test(cleaned.slice(10))) {
+      // Position 12..17 (serial) in 99.9% of ISO 3779 VINs has at least 3 digits (typically 5-6 digits)
+      const tailDigits = (cleaned.slice(10).match(/\d/g) || []).length;
+      if (tailDigits < 3) return;
+    }
+    seen.add(cleaned);
+    candidates.push(cleaned);
+  };
+
+  // 1. Structured JSON fields in rawHtml
+  if (rawHtml && typeof rawHtml === 'string') {
+    const jsonPat = /"(?:vin|vehicleIdentificationNumber|chassisNumber|vinNumber|fahrgestellnummer|chassis_number|fin|offerReference)"\s*:\s*"([A-HJ-NPR-Z0-9\s-]{17,22})"/gi;
+    let jm;
+    while ((jm = jsonPat.exec(rawHtml)) !== null) {
+      const compact = jm[1].replace(/[\s-]+/g, '');
+      if (compact.length === 17) add(compact, false);
+    }
+  }
+
+  const sourceText = String(text || '');
+  if (sourceText) {
+    // 2. Explicitly labeled VINs in 12 languages (allows spaces/hyphens inside the 17-char code)
+    const labeledPat =
+      /(?:\b(?:VIN|FIN|Fahrgestellnummer|Fahrzeug-?Ident(?:ifikations)?(?:nummer|nr\.?)|Numer\s+VIN|Nr\.?\s*(?:VIN|nadwozia)|Serie\s+[sș]asiu|Telaio|N°?\s*de\s*s[eé]rie|Ch[aâ]ssis|Chassisnummer|Bastidor|N[uú]mero\s+de\s+bastidor|Alv[aá]zsz[aá]m|[SŠ]asija)|Αρ\.?\s*Πλαισ[iί]ου|Πλα[iί]σιο)\s*[:#=\-\s]{0,4}([A-HJ-NPR-Z0-9](?:[\s-]?[A-HJ-NPR-Z0-9]){16})(?=$|[^A-HJ-NPR-Z0-9])/gi;
+    let lm;
+    while ((lm = labeledPat.exec(sourceText)) !== null) {
+      const compact = lm[1].replace(/[\s-]+/g, '');
+      if (compact.length === 17) add(compact, false);
+    }
+
+    // 3. Unlabeled free-text VINs matching known 220+ global WMIs
+    const freePat = /(?<![A-Za-z0-9])([A-HJ-NPR-Z0-9]{17})(?![A-Za-z0-9])/gi;
+    let fm;
+    while ((fm = freePat.exec(sourceText)) !== null) {
+      add(fm[1], true);
+    }
+
+    // 4. Split-VIN Overlap Reconstruction (prefix 9-16 chars + overlapping tail 6-11 chars -> 17 chars)
+    if (candidates.length === 0) {
+      const prefixSet = new Set();
+      const tailSet = new Set();
+      const prefRe = /(?:^|[^A-HJ-NPR-Z0-9]|vin)([1-9A-HJ-NPR-Z][A-HJ-NPR-Z0-9]{8,15})(?=$|[^A-HJ-NPR-Z0-9])/gi;
+      let pm;
+      while ((pm = prefRe.exec(sourceText)) !== null) {
+        const p = pm[1].toUpperCase();
+        if (WMI_DATABASE[p.slice(0, 3)] || WMI_DATABASE[p.slice(0, 2)]) prefixSet.add(p);
+      }
+      if (prefixSet.size > 0) {
+        const tailRe = /(?:^|[^A-HJ-NPR-Z0-9])([A-HJ-NPR-Z0-9]{1,5}\d{5,6})(?=$|[^A-HJ-NPR-Z0-9])/gi;
+        let tm;
+        while ((tm = tailRe.exec(sourceText)) !== null) {
+          tailSet.add(tm[1].toUpperCase());
+        }
+        for (const pref of prefixSet) {
+          for (const tail of tailSet) {
+            for (let k = Math.min(8, pref.length, tail.length); k >= 2; k--) {
+              if (pref.slice(-k) === tail.slice(0, k)) {
+                const merged = pref + tail.slice(k);
+                if (merged.length === 17) add(merged, true);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Fetches and parses an official Belgian Car-Pass public Vehicle History Report (`https://public.car-pass.be/vhr/<uuid>`),
+ * extracting Euro emission norm, exact CO2 (g/km & NEDC/WLTP), first registration year, open recalls,
+ * post-accident inspection status, and official odometer reading chronology.
+ */
+export async function lookupBelgianCarPass(carPassUrl) {
+  if (!carPassUrl || typeof carPassUrl !== 'string' || !/public\.car-pass\.be\/vhr\//i.test(carPassUrl)) {
+    return null;
+  }
+  const normalizedUrl = carPassUrl.trim();
+  if (carPassCache.has(normalizedUrl)) return carPassCache.get(normalizedUrl);
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2300);
+    const res = await fetch(normalizedUrl, {
+      signal: ctrl.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+        'Accept-Language': 'nl-BE,nl;q=0.9,fr-BE;q=0.8,en;q=0.7',
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const html = await res.text();
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (/voertuighistoriek\s+is\s+vervallen|historique.*expir[eé]|vehicle\s+history.*expired/i.test(text)) {
+      const expiredRes = { carPassUrl: normalizedUrl, active: false, expired: true };
+      carPassCache.set(normalizedUrl, expiredRes);
+      return expiredRes;
+    }
+
+    const firstRegM = text.match(
+      /(?:Eerste\s+ingebruikname|Premi[eè]re\s+mise\s+en\s+circulation|First\s+registration)\s+(\d{2}\/\d{2}\/\d{4}|\d{2}\/\d{4}|\d{4})/i
+    );
+    const euroM = text.match(/(?:Euronorm|Norme\s+Euro|Euro\s+norm)\s+(?:Euro\s*)?([1-6][a-z0-9-]*)/i);
+    const co2M = text.match(/CO2[^\d]{0,25}(\d{1,3})\s*(?:\((NEDC|WLTP)\))?/i);
+    const recallM = text.match(/(?:Openstaande\s+terugroepacties|Rappels\s+en\s+cours|Open\s+recalls)\s+(Ja|Nee|Oui|Non|Yes|No)/i);
+    const accidentInspM = text.match(
+      /(?:Keuring\s+na\s+ongeval\s+noodzakelijk|Contr[oô]le\s+apr[eè]s\s+accident)\s+(Ja|Nee|Oui|Non|Yes|No|Geen\s+info)/i
+    );
+    const fuelM = text.match(/(?:Energiebron|Source\s+d'[eé]nergie|Fuel)\s+([A-Za-zÀ-ÿ/\s-]{3,28}?)(?=\s+(?:Euronorm|Norme|CO2|Cilinder))/i);
+
+    const readings = [];
+    const readingRe = /\b(\d{1,3}(?:\.\d{3})+|\d{3,6})\s+(\d{2}\/\d{2}\/\d{4})\b/g;
+    let rm;
+    while ((rm = readingRe.exec(text)) !== null && readings.length < 40) {
+      const kmVal = Number(rm[1].replace(/\./g, ''));
+      if (kmVal >= 0 && kmVal <= 1500000) {
+        readings.push({ km: kmVal, date: rm[2] });
+      }
+    }
+
+    let registration = null;
+    let registrationFullDate = null;
+    if (firstRegM) {
+      const rawR = firstRegM[1];
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(rawR)) {
+        const [dd, mm, yyyy] = rawR.split('/');
+        registration = `${mm}/${yyyy}`;
+        registrationFullDate = `${yyyy}-${mm}-${dd}`;
+      } else if (/^\d{2}\/\d{4}$/.test(rawR)) {
+        registration = rawR;
+      } else if (/^\d{4}$/.test(rawR)) {
+        registration = rawR;
+      }
+    }
+
+    const result = {
+      carPassUrl: normalizedUrl,
+      active: true,
+      expired: false,
+      registration,
+      registrationFullDate,
+      euroClass: euroM ? `Euro ${euroM[1]}` : null,
+      co2: co2M ? Number(co2M[1]) : null,
+      co2Cycle: co2M?.[2] ? co2M[2].toUpperCase() : null,
+      fuel: fuelM ? fuelM[1].trim() : null,
+      openRecallIndicator: Boolean(recallM && /^(?:ja|oui|yes)$/i.test(recallM[1])),
+      postAccidentInspectionRequired: Boolean(accidentInspM && /^(?:ja|oui|yes)$/i.test(accidentInspM[1])),
+      odometerReadingsCount: readings.length,
+      latestCarPassKm: readings[0]?.km ?? null,
+      latestCarPassDate: readings[0]?.date ?? null,
+      earliestCarPassKm: readings[readings.length - 1]?.km ?? null,
+      earliestCarPassDate: readings[readings.length - 1]?.date ?? null,
+      odometerReadings: readings.slice(0, 12),
+      hasMaintenanceLog: /Onderhoudsinfo|Informations\s+d'entretien/i.test(text),
+    };
+    carPassCache.set(normalizedUrl, result);
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Decrypts and normalizes an OLX Group (`otomoto.pl`, `autovit.ro`, `standvirtual.com`)
  * `__NEXT_DATA__.props.pageProps.advert` object into structured VIN, exact registration date,
  * license plate, CO2, Euro class, VAT regime, and ΑΑΔΕ Α.1043/2025 factory options.
@@ -72,15 +355,10 @@ export async function parseOlxAdvertDetail(advert) {
     const dec = await decryptOlxField(rawVinVal, adId);
     vin = cleanVin(dec);
   }
-  if (!vin && typeof advert.description === 'string') {
-    let dm;
-    while ((dm = VIN_REGEX_GLOBAL.exec(advert.description)) !== null) {
-      const cand = cleanVin(dm[1]);
-      if (cand && (WMI_DATABASE[cand.slice(0, 3)] || WMI_DATABASE[cand.slice(0, 2)])) {
-        vin = cand;
-        break;
-      }
-    }
+  if (!vin) {
+    const textPool = [advert.title, advert.description].filter(Boolean).join('\n');
+    const extracted = extractVinsFromText(textPool);
+    if (extracted.length > 0) vin = extracted[0];
   }
 
   let registrationFullDate = null;
@@ -95,6 +373,17 @@ export async function parseOlxAdvertDetail(advert) {
     }
   }
 
+  // Standvirtual.com (PT) stores registration in `first_registration_year` + `first_registration_month` instead of `year`
+  const firstRegYear = Number(pd.first_registration_year?.values?.[0]?.value || 0) || null;
+  const firstRegMonthRaw = Number(pd.first_registration_month?.values?.[0]?.value || 0) || null;
+  const year = Number(pd.year?.values?.[0]?.value || 0) || firstRegYear || null;
+  if (!registration && firstRegYear) {
+    registration =
+      firstRegMonthRaw && firstRegMonthRaw >= 1 && firstRegMonthRaw <= 12
+        ? `${String(firstRegMonthRaw).padStart(2, '0')}/${firstRegYear}`
+        : String(firstRegYear);
+  }
+
   let licensePlate = null;
   const rawPlate = pd.registration?.values?.[0]?.value;
   if (rawPlate && adId) {
@@ -105,9 +394,14 @@ export async function parseOlxAdvertDetail(advert) {
   }
 
   const co2 = Number(pd.co2_emissions?.values?.[0]?.value) || null;
-  const cc = Number(pd.engine_capacity?.values?.[0]?.value) || null;
+  const cc = parseDisplacementCc(pd.engine_capacity?.values?.[0]?.value);
   const seats = Number(pd.nr_seats?.values?.[0]?.value) || null;
-  const year = Number(pd.year?.values?.[0]?.value) || null;
+
+  const crashed = Boolean(
+    pd.damaged?.values?.[0]?.value === '1' ||
+      pd.damaged?.values?.[0]?.value === 'yes' ||
+      detectDamagedOrSalvage(`${advert.title || ''} ${advert.description || ''}`)
+  );
 
   const optIds = new Set();
   const allParamKeys = new Set(Object.keys(pd));
@@ -137,7 +431,7 @@ export async function parseOlxAdvertDetail(advert) {
   if (allParamKeys.has('sunroof') || allParamKeys.has('panoramic_roof') || /panoram|szyberdach/i.test(JSON.stringify(pd.sunroof || ''))) {
     optIds.add('pano_roof');
   }
-  if (allParamKeys.has('camera_360') || allParamKeys.has('park_distance_control_camera_360')) {
+  if (allParamKeys.has('camera_360') || allParamKeys.has('park_distance_control_camera_360') || allParamKeys.has('360_view_camera')) {
     optIds.add('cam360');
   }
   if (/active|adaptive|acc|distronic/i.test(JSON.stringify(pd.cruisecontrol_type || ''))) {
@@ -160,12 +454,14 @@ export async function parseOlxAdvertDetail(advert) {
     vin,
     vinHiddenByPortal,
     decodedVin,
+    year,
     registration,
     registrationFullDate,
     licensePlate,
     co2,
     cc,
     seats,
+    crashed,
     marginScheme,
     vatDeductible,
     detectedOptionIds: Array.from(optIds),
@@ -183,14 +479,8 @@ export async function parseSautoItemDetail(rawItem) {
   const rawVin = typeof r.vin === 'string' ? r.vin.trim().toUpperCase() : null;
   let vin = cleanVin(rawVin);
   if (!vin && typeof r.description === 'string') {
-    let dm;
-    while ((dm = VIN_REGEX_GLOBAL.exec(r.description)) !== null) {
-      const cand = cleanVin(dm[1]);
-      if (cand && (WMI_DATABASE[cand.slice(0, 3)] || WMI_DATABASE[cand.slice(0, 2)])) {
-        vin = cand;
-        break;
-      }
-    }
+    const extracted = extractVinsFromText(r.description);
+    if (extracted.length > 0) vin = extracted[0];
   }
   const vinMaskedBySeller = !vin && rawVin && rawVin.length >= 10 ? rawVin : null;
 
@@ -207,10 +497,13 @@ export async function parseSautoItemDetail(rawItem) {
   }
 
   const year = registration ? Number(registration.split('/')[1]) : null;
-  const cc = Number(r.engine_volume || r.ccm || 0) || null;
+  const cc = parseDisplacementCc(r.engine_volume || r.ccm);
+  const powerKw = Number(r.engine_power || 0) || null;
+  const powerHp = powerKw ? Math.round(powerKw * 1.35962) : null;
+  const co2 = Number(r.co2_emissions || r.co2 || 0) || null;
   const vatDeductible = Boolean(r.vat_deductible || r.price_without_vat);
   const mileageKm = Number(r.tachometer || 0) || null;
-  const priceEur = r.price ? Math.round(Number(r.price) / 25.2) : null;
+  const priceEur = r.price ? Math.round(Number(r.price) / getFxRate('CZK')) : null;
   const countryOfOrigin = r.country_of_origin_cb?.name || r.country_of_origin_cb?.seo_name || null;
   const stkDate =
     typeof r.stk_date === 'string' && /^\d{4}-\d{2}/.test(r.stk_date)
@@ -218,16 +511,21 @@ export async function parseSautoItemDetail(rawItem) {
       : null;
   const firstOwner = Boolean(r.first_owner);
   const serviceBook = Boolean(r.service_book);
-  const crashed = Boolean(
-    r.crash_cb?.value === 1 || r.crashed || /bouran|havarovan/i.test(r.crash_cb?.name || '')
-  );
+  const description = typeof r.description === 'string' ? r.description : '';
   const title =
     [r.manufacturer_cb?.name, r.model_cb?.name, r.additional_model_name]
       .filter(Boolean)
       .join(' ') ||
     r.name ||
     null;
-  const description = typeof r.description === 'string' ? r.description : '';
+  const crashCbName = String(r.crash_cb?.name || '');
+  const crashCbPositive = !/nebouran|nehavarov|nikdy/i.test(crashCbName) && /bouran|havarovan/i.test(crashCbName);
+  const crashed = Boolean(
+    r.crash_cb?.value === 1 ||
+      r.crashed ||
+      crashCbPositive ||
+      detectDamagedOrSalvage(`${title || ''} ${description}`)
+  );
   const exteriorColor = r.color_cb?.name || r.color_cb?.seo_name || null;
 
   const equipNames = (r.equipment_cb || []).map((e) => (e?.name || e?.seo_name || '').toLowerCase()).join(' | ');
@@ -263,6 +561,8 @@ export async function parseSautoItemDetail(rawItem) {
     serviceBook,
     crashed,
     cc,
+    co2,
+    powerHp,
     vatDeductible,
     detectedOptionIds: Array.from(optIds),
   };
@@ -276,24 +576,30 @@ export async function parseSautoItemDetail(rawItem) {
  *  3. `sgfe-77wx` (APK Roadworthiness Inspection Notifications & Logged History)
  *  4. `t49b-isb7` (RDW Open Recall Campaigns by Kenteken)
  */
-export async function lookupDutchRdwByKenteken(rawPlate) {
+export async function lookupDutchRdwByKenteken(rawPlate, { fastSearch = false } = {}) {
   if (!rawPlate || typeof rawPlate !== 'string') return null;
   const cleanPlate = rawPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
   if (cleanPlate.length < 5 || cleanPlate.length > 8) return null;
-  if (rdwPlateCache.has(cleanPlate)) return rdwPlateCache.get(cleanPlate);
+  const cached = rdwPlateCache.get(cleanPlate);
+  if (cached && (fastSearch || cached._fullDetail)) return cached;
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2600);
-    const [vehRes, fuelRes, apkRes, recallRes] = await Promise.all([
+    const timer = setTimeout(() => ctrl.abort(), fastSearch ? 4500 : 5000);
+    const reqs = [
       fetch(`https://opendata.rdw.nl/resource/m9d7-ebf2.json?kenteken=${cleanPlate}`, { signal: ctrl.signal }),
-      fetch(`https://opendata.rdw.nl/resource/8ys7-d773.json?kenteken=${cleanPlate}`, { signal: ctrl.signal }),
-      fetch(`https://opendata.rdw.nl/resource/sgfe-77wx.json?kenteken=${cleanPlate}&$limit=10`, { signal: ctrl.signal }).catch(() => ({ ok: false })),
-      fetch(`https://opendata.rdw.nl/resource/t49b-isb7.json?kenteken=${cleanPlate}&$limit=5`, { signal: ctrl.signal }).catch(() => ({ ok: false })),
-    ]);
+      fetch(`https://opendata.rdw.nl/resource/8ys7-d773.json?kenteken=${cleanPlate}`, { signal: ctrl.signal }).catch(() => ({ ok: false })),
+    ];
+    if (!fastSearch) {
+      reqs.push(
+        fetch(`https://opendata.rdw.nl/resource/sgfe-77wx.json?kenteken=${cleanPlate}&$limit=10`, { signal: ctrl.signal }).catch(() => ({ ok: false })),
+        fetch(`https://opendata.rdw.nl/resource/t49b-isb7.json?kenteken=${cleanPlate}&$limit=5`, { signal: ctrl.signal }).catch(() => ({ ok: false }))
+      );
+    }
+    const [vehRes, fuelRes, apkRes, recallRes] = await Promise.all(reqs);
     clearTimeout(timer);
     if (!vehRes.ok) return null;
     const vehArr = await vehRes.json();
-    const fuelArr = fuelRes.ok ? await fuelRes.json() : [];
+    const fuelArr = fuelRes?.ok ? await fuelRes.json().catch(() => []) : [];
     const apkArr = apkRes?.ok ? await apkRes.json().catch(() => []) : [];
     const recallArr = recallRes?.ok ? await recallRes.json().catch(() => []) : [];
     const v = vehArr?.[0];
@@ -366,6 +672,7 @@ export async function lookupDutchRdwByKenteken(rawPlate) {
         f.brandstof_omschrijving || ''
       ),
       seats: Number(v.aantal_zitplaatsen || 0) || null,
+      _fullDetail: !fastSearch,
     };
     rdwPlateCache.set(cleanPlate, result);
     return result;
@@ -375,23 +682,13 @@ export async function lookupDutchRdwByKenteken(rawPlate) {
 }
 
 /**
- * Scans a raw detail HTML string for any exposed 17-character VIN (structured JSON or free-text WMI match),
- * Dutch/EU license plate, exact MM/YYYY registration date, CO2 (g/km), and ΑΑΔΕ Α.1043/2025 factory options.
+ * Scans a raw detail HTML string for any exposed 17-character VIN (structured JSON, portal __NEXT_DATA__,
+ * labeled 12-language text, free-text 220+ WMI match, or split-VIN reconstruction),
+ * Dutch/EU license plate, Belgian Car-Pass URL, exact MM/YYYY registration date, CO2 (g/km),
+ * engine cc, seats, crash/damage disclosures, VAT status, and ΑΑΔΕ Α.1043/2025 factory options.
  */
 export async function scanHtmlForVinAndSpecs(html) {
   if (!html || typeof html !== 'string') return null;
-  const vinCandidates = new Set();
-  const structuredVinPatterns = [
-    /"(?:vin|vehicleIdentificationNumber|chassisNumber|vinNumber|fahrgestellnummer)"\s*:\s*"([A-HJ-NPR-Z0-9]{17})"/gi,
-    /(?:VIN|Fahrgestellnummer|Numer VIN|Serie sasiu|Telaio|Chassis|Bastidor|Αρ\.?\s*Πλαισίου)\s*[:#-]?\s*([A-HJ-NPR-Z0-9]{17})\b/gi,
-  ];
-  for (const pat of structuredVinPatterns) {
-    let m;
-    while ((m = pat.exec(html)) !== null) {
-      const cleaned = cleanVin(m[1]);
-      if (cleaned) vinCandidates.add(cleaned);
-    }
-  }
 
   const visibleText = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -399,53 +696,265 @@ export async function scanHtmlForVinAndSpecs(html) {
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ');
 
-  let m;
-  const rx = new RegExp(VIN_REGEX_GLOBAL.source, 'gi');
-  while ((m = rx.exec(visibleText)) !== null) {
-    const cand = cleanVin(m[1]);
-    if (cand && (WMI_DATABASE[cand.slice(0, 3)] || WMI_DATABASE[cand.slice(0, 2)])) {
-      vinCandidates.add(cand);
+  let structuredVin = null;
+  let licensePlate = null;
+  let carPassUrl = null;
+  let registration = null;
+  let registrationFullDate = null;
+  let co2 = null;
+  let cc = null;
+  let seats = null;
+  let crashed = false;
+  let marginScheme = false;
+  let vatDeductible = false;
+  let extraScanText = '';
+  let singleAdIsolated = false;
+  let scopedHtml = html;
+
+  // Isolate Bazos detail page main ad (strip "Podobné inzeráty" sidebar/footer so VINs & crash text never leak!)
+  const bazosDescM = html.match(/<div[^>]*class=["']?popisdetail["']?[^>]*>([\s\S]*?)<\/div>/i);
+  if (bazosDescM) {
+    const bazosTitleM = html.match(/<h1[^>]*class=["']?nadpisdetail["']?[^>]*>([\s\S]*?)<\/h1>/i);
+    extraScanText += ' ' + (bazosTitleM ? bazosTitleM[1] : '') + ' ' + bazosDescM[1].replace(/<[^>]+>/g, ' ');
+    const cutIdx = html.search(/Podobn[ée]\s+inzer[áa]ty/i);
+    if (cutIdx > 500) scopedHtml = html.slice(0, cutIdx);
+    singleAdIsolated = true;
+  }
+
+  // Isolate Kleinanzeigen detail description & attribute list (strip recommended "Ähnliche Anzeigen" sidebar)
+  const kaDescM = html.match(/<p[^>]*id=["']viewad-description-text["'][^>]*>([\s\S]*?)<\/p>/i);
+  if (kaDescM) {
+    const kaTitleM = html.match(/<h1[^>]*id=["']viewad-title["'][^>]*>([\s\S]*?)<\/h1>/i);
+    const kaAttrM = html.match(/<div[^>]*id=["']viewad-details["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/i);
+    extraScanText +=
+      ' ' +
+      (kaTitleM ? kaTitleM[1].replace(/<[^>]+>/g, ' ') : '') +
+      ' ' +
+      (kaAttrM ? kaAttrM[1].replace(/<[^>]+>/g, ' ') : '') +
+      ' ' +
+      kaDescM[1].replace(/<[^>]+>/g, ' ');
+    const kaCut = html.search(/id=["']viewad-similarity|Ähnliche Anzeigen|Das könnte dich auch interessieren/i);
+    if (kaCut > 500) scopedHtml = html.slice(0, kaCut);
+    singleAdIsolated = true;
+  } else if (!bazosDescM && /motogratka\.pl/i.test(html)) {
+    const mgCut = html.search(/Podobne\s+oferty|Zobacz\s+podobne|class=["'][^"']*similar-offers/i);
+    if (mgCut > 1000) scopedHtml = html.slice(0, mgCut);
+  }
+
+  // Parse portal-specific __NEXT_DATA__ payloads (AutoScout24, Willhaben, Coches.com, Subito, Marktplaats/2dehands)
+  const nextM = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i);
+  if (nextM) {
+    try {
+      const nd = JSON.parse(nextM[1]);
+      const pp = nd?.props?.pageProps || {};
+
+      // A) AutoScout24 listingDetails
+      const ld = pp.listingDetails;
+      if (ld && typeof ld === 'object') {
+        const veh = ld.vehicle || {};
+        if (veh.vin) structuredVin = cleanVin(veh.vin);
+        if (!structuredVin && ld.identifier?.offerReference) {
+          structuredVin = cleanVin(ld.identifier.offerReference);
+        }
+        if (veh.licensePlate && /^[A-Z0-9-]{4,12}$/i.test(String(veh.licensePlate).trim())) {
+          licensePlate = String(veh.licensePlate).trim().toUpperCase();
+        }
+        if (veh.carpassMileageUrl && /car-pass\.be/i.test(veh.carpassMileageUrl)) {
+          carPassUrl = veh.carpassMileageUrl;
+        }
+        if (veh.firstRegistrationDateRaw && /^\d{4}-\d{2}/.test(veh.firstRegistrationDateRaw)) {
+          const [y, m, d] = veh.firstRegistrationDateRaw.slice(0, 10).split('-');
+          registration = `${m}/${y}`;
+          if (d && d !== '01') registrationFullDate = `${y}-${m}-${d}`;
+        }
+        const rawCo2Obj = veh.co2emissionInGramPerKmWithFallback;
+        if (typeof rawCo2Obj === 'number' && rawCo2Obj >= 0 && rawCo2Obj <= 600) {
+          co2 = rawCo2Obj;
+        } else if (rawCo2Obj && typeof rawCo2Obj.raw === 'number' && rawCo2Obj.raw >= 0 && rawCo2Obj.raw <= 600) {
+          co2 = rawCo2Obj.raw;
+        } else if (veh.wltp?.co2emissionInGramPerKm?.raw != null) {
+          co2 = Number(veh.wltp.co2emissionInGramPerKm.raw);
+        }
+        cc = parseDisplacementCc(veh.rawDisplacementInCCM ?? veh.displacementInCCM ?? veh.rawCylinderCapacity);
+        if (veh.numberOfSeats) seats = Number(veh.numberOfSeats) || null;
+        if (veh.hadAccident === true || (Array.isArray(veh.damageConditions) && veh.damageConditions.length > 0)) {
+          crashed = true;
+        }
+        if (ld.prices?.public?.taxDeductible === true) vatDeductible = true;
+        extraScanText += ' ' + (ld.description || '') + ' ' + JSON.stringify(veh.equipment || '');
+        singleAdIsolated = true;
+      }
+
+      // B) Willhaben.at advertDetails
+      const wh = pp.advertDetails;
+      if (wh?.attributes?.attribute) {
+        const wMap = {};
+        for (const a of wh.attributes.attribute) {
+          wMap[a.name] = a.values?.[0] ?? null;
+        }
+        const wy = Number(wMap['YEAR_MODEL'] || 0);
+        const wm = Number(wMap['YEAR_MODEL_MONTH'] || 0);
+        if (wy >= 1950 && wm >= 1 && wm <= 12) {
+          registration = `${String(wm).padStart(2, '0')}/${wy}`;
+        }
+        if (wMap['CO2']) co2 = Number(wMap['CO2']) || co2;
+        if (wMap['ENGINE/SIZE'] || wMap['DISPLACEMENT']) {
+          cc = parseDisplacementCc(wMap['ENGINE/SIZE'] || wMap['DISPLACEMENT']) || cc;
+        }
+        if (wMap['NUMBER_OF_SEATS']) seats = Number(wMap['NUMBER_OF_SEATS']) || seats;
+        if (/unfallfahrzeug|besch[aä]digt/i.test(String(wMap['MOTOR_CONDITION'] || ''))) crashed = true;
+        if (wMap['DESCRIPTION']) {
+          extraScanText += ' ' + String(wMap['DESCRIPTION']).replace(/<[^>]+>/g, ' ');
+          singleAdIsolated = true;
+        }
+      }
+
+      // C) Coches.com detail page (`pp.data.classified`)
+      const ccAd = pp.data?.classified;
+      if (ccAd && typeof ccAd === 'object') {
+        if (ccAd.registration?.vin) structuredVin = cleanVin(ccAd.registration.vin) || structuredVin;
+        if (ccAd.registration?.plate && !licensePlate) {
+          licensePlate = String(ccAd.registration.plate).trim().toUpperCase();
+        }
+        if (ccAd.engine?.co2Emissions > 0 && co2 == null) co2 = Number(ccAd.engine.co2Emissions);
+        if (ccAd.engine?.cc && !cc) cc = parseDisplacementCc(ccAd.engine.cc);
+        if (ccAd.description) extraScanText += ' ' + String(ccAd.description);
+        singleAdIsolated = true;
+      }
+
+      // D) Subito.it detail page (`pp.initialState.detail.item`)
+      const subItem = pp.initialState?.detail?.item;
+      if (subItem?.body) {
+        extraScanText += ' ' + String(subItem.body);
+        singleAdIsolated = true;
+      }
+
+      // E) AutoTrack.nl / AutoScout24 search-style JSON-LD plate inside listingDetails or pageProps
+      if (!licensePlate && pp.listingDetails?.vehicle?.jsonLd?.licensePlate) {
+        licensePlate = String(pp.listingDetails.vehicle.jsonLd.licensePlate).trim().toUpperCase();
+      }
+    } catch {
+      // Ignore malformed __NEXT_DATA__
     }
   }
 
-  const vin = [...vinCandidates][0] || null;
-  const decodedVin = vin ? await decodeVin(vin, null, { fastLocal: true }) : null;
-
-  const kentekenMatch =
-    html.match(/"(?:licensePlate|kenteken)"\s*:\s*"([A-Z0-9-]{5,10})"/i) ||
-    html.match(/"key"\s*:\s*"(?:licensePlate|kenteken)"[^}]{0,120}?"value"\s*:\s*"([A-Z0-9-]{5,10})"/i) ||
-    visibleText.match(/\bKenteken\s*[:\s]+([A-Z0-9]{1,3}-[A-Z0-9]{1,3}-[A-Z0-9]{1,3})\b/i);
-  const licensePlate = kentekenMatch ? kentekenMatch[1].toUpperCase() : null;
-
-  const regMatch =
-    visibleText.match(
-      /(?:Erstzulassung|First registration|Prima immatricolazione|Première immatriculation|Data pierwszej rejestracji|Rok výroby)\s*[:\s]*(\d{1,2}\/\d{4})/i
-    ) ||
-    html.match(/"firstRegistrationDateRaw"\s*:\s*"(\d{4})-(\d{2})/i);
-  let registration = null;
-  if (regMatch) {
-    registration = regMatch[2] ? `${regMatch[2]}/${regMatch[1]}` : regMatch[1];
+  // Parse Schema.org JSON-LD (`vehicleIdentificationNumber`, `description`, `mileageFromOdometer`, `engineDisplacement`)
+  const ldRe = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let ldm;
+  while ((ldm = ldRe.exec(scopedHtml)) !== null) {
+    try {
+      const parsedLd = JSON.parse(ldm[1]);
+      const stack = [parsedLd];
+      while (stack.length > 0) {
+        const node = stack.pop();
+        if (!node || typeof node !== 'object') continue;
+        if (Array.isArray(node)) {
+          for (const it of node) stack.push(it);
+          continue;
+        }
+        // Skip recommended/similar sidebar ads (e.g. Kleinanzeigen LD 2..28 set representativeOfPage: false)
+        if (node.representativeOfPage === false) continue;
+        const nType = Array.isArray(node['@type']) ? node['@type'].join(' ') : String(node['@type'] || '');
+        if (/ItemList|BreadcrumbList/i.test(nType)) continue;
+        if (!structuredVin && node.vehicleIdentificationNumber) {
+          structuredVin = cleanVin(node.vehicleIdentificationNumber) || structuredVin;
+        }
+        if (!licensePlate && node.licensePlate && /^[A-Z0-9-]{4,12}$/i.test(String(node.licensePlate).trim())) {
+          licensePlate = String(node.licensePlate).trim().toUpperCase();
+        }
+        if (node.description && typeof node.description === 'string') {
+          extraScanText += ' ' + node.description;
+        }
+        if (!cc && node.vehicleEngine?.engineDisplacement?.value) {
+          cc = parseDisplacementCc(node.vehicleEngine.engineDisplacement.value);
+        }
+        if (node['@graph']) stack.push(node['@graph']);
+        if (node.itemOffered) stack.push(node.itemOffered);
+        if (node.mainEntity) stack.push(node.mainEntity);
+      }
+    } catch {
+      // Ignore malformed JSON-LD
+    }
   }
 
-  const co2Match =
-    html.match(/"co2emissionInGramPerKmWithFallback"\s*:\s*(\d{1,3})\b/i) ||
-    visibleText.match(/\b(\d{1,3})\s*g\s*\/\s*km\b/i);
-  const co2 = co2Match ? Number(co2Match[1]) : null;
+  const combinedTextForVin = singleAdIsolated ? extraScanText : `${extraScanText}\n${visibleText}`;
+  const vinCandidates = extractVinsFromText(combinedTextForVin, { rawHtml: singleAdIsolated ? '' : scopedHtml });
+  const vin = structuredVin || vinCandidates[0] || null;
+  const decodedVin = vin ? await decodeVin(vin, null, { fastLocal: true }) : null;
 
-  const detectedOptionIds = FACTORY_OPTIONS_CATALOG.filter((o) => o.re.test(visibleText)).map((o) => o.id);
+  if (!licensePlate) {
+    const kentekenMatch =
+      html.match(/"(?:licensePlate|kenteken)"\s*:\s*"([A-Z0-9-]{5,10})"/i) ||
+      html.match(/"key"\s*:\s*"(?:licensePlate|kenteken)"[^}]{0,120}?"value"\s*:\s*"([A-Z0-9-]{5,10})"/i) ||
+      visibleText.match(/\bKenteken\s*[:\s]+([A-Z0-9]{1,3}-[A-Z0-9]{1,3}-[A-Z0-9]{1,3})\b/i) ||
+      visibleText.match(/\bTarga\s*[:\s]+([A-Z]{2}\s?\d{3}\s?[A-Z]{2})\b/i);
+    if (kentekenMatch) licensePlate = kentekenMatch[1].replace(/\s+/g, '').toUpperCase();
+  }
+
+  if (!carPassUrl) {
+    const cpM = html.match(/https:\/\/public\.car-pass\.be\/vhr\/[a-z0-9-]+/i);
+    if (cpM) carPassUrl = cpM[0];
+  }
+
+  if (!registration) {
+    const regMatch =
+      visibleText.match(
+        /(?:Erstzulassung|First registration|Prima immatricolazione|Première immatriculation|Data pierwszej rejestracji|Rok výroby)\s*[:\s]*(\d{1,2}\/\d{4})/i
+      ) || html.match(/"firstRegistrationDateRaw"\s*:\s*"(\d{4})-(\d{2})/i);
+    if (regMatch) {
+      registration = regMatch[2] ? `${regMatch[2]}/${regMatch[1]}` : regMatch[1];
+    }
+  }
+
+  if (co2 == null) {
+    const co2Match =
+      html.match(/"co2emissionInGramPerKmWithFallback"\s*:\s*(?:\{\s*"raw"\s*:\s*)?(\d{1,3})\b/i) ||
+      visibleText.match(/\b(\d{1,3})\s*g\s*\/\s*km\b/i);
+    if (co2Match) co2 = Number(co2Match[1]);
+  }
+
+  if (!cc) {
+    const ccM =
+      html.match(/"(?:rawDisplacementInCCM|displacementInCCM|engineCapacity|cubicCapacity)"\s*:\s*(\d{3,5})\b/i) ||
+      visibleText.match(/\b([1-8][.,\s]\d{3}|\d{3,4})\s*(?:cm³|cm3|ccm)\b/i);
+    if (ccM) cc = parseDisplacementCc(ccM[1]);
+  }
+
+  if (!crashed) {
+    crashed = detectDamagedOrSalvage(singleAdIsolated ? extraScanText : (extraScanText || visibleText.slice(0, 6000)));
+  }
+
+  const finText = `${extraScanText} ${visibleText.slice(0, 5000)}`;
+  marginScheme = /§\s*25a|Differenzbesteuerung|Margin\s*scheme|Régime\s*de\s*la\s*marge|VAT\s*marża|Margeregeling|regime\s*del\s*margine/i.test(
+    finText
+  );
+  if (!vatDeductible && !marginScheme) {
+    vatDeductible = /MwSt\.?\s*ausweisbar|VAT\s*deductible|TVA\s*récupérable|IVA\s*esposta|Faktura\s*VAT\s*23%|odpočet\s*DPH|BTW\s*aftrekbaar/i.test(
+      finText
+    );
+  }
+
+  const detectedOptionIds = FACTORY_OPTIONS_CATALOG.filter((o) => o.re.test(combinedTextForVin)).map((o) => o.id);
 
   return {
     vin,
     decodedVin,
     licensePlate,
+    carPassUrl,
     registration,
+    registrationFullDate,
     co2,
+    cc,
+    seats,
+    crashed,
+    marginScheme,
+    vatDeductible,
     detectedOptionIds,
   };
 }
 
 class BoundedMap extends Map {
-  constructor(maxEntries = 300) {
+  constructor(maxEntries = 1500) {
     super();
     this.maxEntries = maxEntries;
   }
@@ -461,8 +970,9 @@ class BoundedMap extends Map {
 }
 
 const VIN_REGEX_GLOBAL = /\b([A-HJ-NPR-Z0-9]{17})\b/gi;
-const vinDecodeCache = new BoundedMap(300);
-const rdwPlateCache = new BoundedMap(300);
+const vinDecodeCache = new BoundedMap(1500);
+const rdwPlateCache = new BoundedMap(1500);
+const carPassCache = new BoundedMap(1500);
 
 /**
  * ISO 3779 Model Year Character Table (Position 10 of 17-char VIN)
@@ -482,89 +992,223 @@ const VIN_YEAR_MAP_MODERN = {
  * Covers Passenger Cars, Supercars, Motorcycles, Commercial Trucks, Vans, Buses & Quadricycles
  */
 export const WMI_DATABASE = {
-  // BMW Group (Cars, M, i-Series, Motorcycles)
+  // BMW Group (Cars, M, i-Series, MINI, Rolls-Royce, Motorcycles)
   WBA: { make: 'BMW', country: 'DE', category: 'passenger', note: 'BMW AG Munich (Passenger Cars)' },
   WBS: { make: 'BMW M', country: 'DE', category: 'passenger', note: 'BMW M GmbH Munich (M / Motorsport)' },
   WBY: { make: 'BMW i', country: 'DE', category: 'passenger', note: 'BMW i Sub-brand (i3 / i8 / iX / i4)' },
+  WBX: { make: 'BMW', country: 'DE', category: 'passenger', body: 'suv', note: 'BMW X1 / X2 / X3 (Regensburg / Leipzig)' },
   WB1: { make: 'BMW Motorrad', country: 'DE', category: 'motorcycle', note: 'BMW Motorrad Berlin-Spandau (Motorcycles)' },
   WB3: { make: 'BMW Motorrad', country: 'DE', category: 'motorcycle', note: 'BMW Motorrad (Motorcycles)' },
   WB4: { make: 'BMW Motorrad', country: 'DE', category: 'motorcycle', note: 'BMW Motorrad (Scooters / Motorcycles)' },
-  WMW: { make: 'MINI', country: 'DE', category: 'passenger', note: 'MINI (BMW Group)' },
+  WMW: { make: 'MINI', country: 'DE', category: 'passenger', note: 'MINI (BMW Group Oxford / Born)' },
+  WMZ: { make: 'MINI', country: 'DE', category: 'passenger', body: 'suv', note: 'MINI Countryman (BMW Group)' },
+  SCA: { make: 'Rolls-Royce', country: 'UK', category: 'passenger', note: 'Rolls-Royce Motor Cars Goodwood' },
   '5UX': { make: 'BMW', country: 'US', category: 'passenger', body: 'suv', note: 'BMW Spartanburg USA (X3/X5/X6/X7/XM)' },
+  '5YM': { make: 'BMW M', country: 'US', category: 'passenger', body: 'suv', note: 'BMW M Spartanburg USA (X3 M / X4 M / X5 M / X6 M)' },
   '4US': { make: 'BMW', country: 'US', category: 'passenger', note: 'BMW Manufacturing USA' },
+  '3MW': { make: 'BMW', country: 'US', category: 'passenger', note: 'BMW San Luis Potosí (3 Series / 2 Series)' },
 
-  // Mercedes-Benz / AMG / Daimler Truck / EvoBus (Setra / Mercedes Buses)
+  // Mercedes-Benz / AMG / Smart / Daimler Truck / EvoBus (Setra / Mercedes Buses)
   WDB: { make: 'Mercedes-Benz', country: 'DE', category: 'passenger', note: 'Daimler / Mercedes-Benz AG' },
   WDD: { make: 'Mercedes-Benz', country: 'DE', category: 'passenger', note: 'Mercedes-Benz Passenger Cars' },
+  WDC: { make: 'Mercedes-Benz', country: 'DE', category: 'passenger', body: 'suv', note: 'Mercedes-Benz SUV / GLC / GLE / G-Class' },
   W1K: { make: 'Mercedes-Benz', country: 'DE', category: 'passenger', note: 'Mercedes-Benz AG (Passenger / AMG)' },
-  W1N: { make: 'Mercedes-Benz', country: 'DE', category: 'passenger', body: 'suv', note: 'Mercedes-Benz SUV / G-Class' },
+  W1N: { make: 'Mercedes-Benz', country: 'DE', category: 'passenger', body: 'suv', note: 'Mercedes-Benz SUV / G-Class / EQ SUV' },
   W1V: { make: 'Mercedes-Benz', country: 'DE', category: 'truck_van_closed', note: 'Mercedes-Benz Vans (Vito / Sprinter / V-Class)' },
   WDF: { make: 'Mercedes-Benz Vans', country: 'DE', category: 'truck_van_closed', note: 'Mercedes-Benz Commercial Vans / Pickups' },
   W1T: { make: 'Mercedes-Benz Trucks', country: 'DE', category: 'truck_heavy', note: 'Daimler Truck AG (Actros / Arocs / Atego)' },
+  W1M: { make: 'Mercedes-Benz', country: 'DE', category: 'passenger', note: 'Mercedes-Benz AG (Multipurpose)' },
   WEB: { make: 'Mercedes-Benz / Setra (EvoBus)', country: 'DE', category: 'bus', note: 'Daimler Buses / EvoBus GmbH (Tourismo / Citaro / Setra)' },
   WMX: { make: 'Mercedes-AMG', country: 'DE', category: 'passenger', body: 'coupe', note: 'Mercedes-AMG GmbH Affalterbach (AMG GT / SLS)' },
+  WME: { make: 'Smart', country: 'DE', category: 'passenger', note: 'Smart (Mercedes-Benz / Geely)' },
+  '4JG': { make: 'Mercedes-Benz', country: 'US', category: 'passenger', body: 'suv', note: 'Mercedes-Benz Tuscaloosa USA (GLE / GLS / ML)' },
+  '55S': { make: 'Mercedes-Benz', country: 'US', category: 'passenger', note: 'Mercedes-Benz USA (C-Class)' },
+  VSA: { make: 'Mercedes-Benz Vans', country: 'ES', category: 'truck_van_closed', note: 'Mercedes-Benz España Vitoria (Vito / V-Class)' },
+  TCC: { make: 'Smart', country: 'FR', category: 'passenger', note: 'Smart Hambach France' },
+  HES: { make: 'Smart', country: 'DE', category: 'passenger', fuel: 'electric', note: 'Smart Automobile (#1 / #3 Electric)' },
 
-  // Volkswagen Group (Audi, Porsche, VW, Lamborghini, Bentley, Bugatti, Ducati, MAN, Scania)
+  // Volkswagen Group (VW, Audi, Porsche, Škoda, SEAT, CUPRA, Lamborghini, Bentley, Bugatti, Ducati, MAN, Scania)
   WAU: { make: 'Audi', country: 'DE', category: 'passenger', note: 'Audi AG Ingolstadt / Neckarsulm' },
   WUA: { make: 'Audi Sport', country: 'DE', category: 'passenger', note: 'Audi Sport GmbH (RS Models / R8 Böllinger Höfe)' },
+  WA1: { make: 'Audi', country: 'DE', category: 'passenger', body: 'suv', note: 'Audi SUV (Q3 / Q5 / Q7 / Q8 / e-tron)' },
+  TRU: { make: 'Audi', country: 'HU', category: 'passenger', note: 'Audi Hungaria Győr (TT / Q3 / A3 Cabrio)' },
   WP0: { make: 'Porsche', country: 'DE', category: 'passenger', body: 'coupe', note: 'Dr. Ing. h.c. F. Porsche AG Stuttgart (911 / 718 / Taycan / Panamera)' },
   WP1: { make: 'Porsche', country: 'DE', category: 'passenger', body: 'suv', note: 'Porsche AG Leipzig (Cayenne / Macan)' },
   WVW: { make: 'Volkswagen', country: 'DE', category: 'passenger', note: 'Volkswagen Passenger Cars' },
-  WVG: { make: 'Volkswagen', country: 'DE', category: 'passenger', body: 'suv', note: 'Volkswagen SUV / Touran / Tiguan / Touareg' },
+  WVG: { make: 'Volkswagen', country: 'DE', category: 'passenger', body: 'suv', note: 'Volkswagen SUV / Touran / Tiguan / Touareg / ID.4' },
   WV1: { make: 'Volkswagen Commercial', country: 'DE', category: 'truck_van_closed', note: 'VW Nutzfahrzeuge (Caddy / Transporter / Crafter / Amarok Cargo)' },
   WV2: { make: 'Volkswagen Commercial', country: 'DE', category: 'passenger', body: 'mpv', note: 'VW Multivan / Caravelle / California Camper' },
+  WV3: { make: 'Volkswagen Commercial', country: 'DE', category: 'truck_chassis', note: 'VW Nutzfahrzeuge Chassis-Cab' },
+  '1VW': { make: 'Volkswagen', country: 'US', category: 'passenger', note: 'Volkswagen Chattanooga USA' },
+  '3VW': { make: 'Volkswagen', country: 'US', category: 'passenger', note: 'Volkswagen Puebla Mexico (Golf / Jetta / Tiguan)' },
+  '9BW': { make: 'Volkswagen', country: 'DE', category: 'passenger', note: 'Volkswagen do Brasil (Nivus / Taigo)' },
   ZHW: { make: 'Lamborghini', country: 'IT', category: 'passenger', body: 'coupe', note: 'Automobili Lamborghini S.p.A. Sant’Agata Bolognese' },
   ZDM: { make: 'Ducati', country: 'IT', category: 'motorcycle', note: 'Ducati Motor Holding S.p.A. Bologna' },
   WMA: { make: 'MAN', country: 'DE', category: 'truck_heavy', note: 'MAN Truck & Bus SE (TGX / TGS / Lion’s Coach)' },
   YS2: { make: 'Scania', country: 'SE', category: 'truck_heavy', note: 'Scania CV AB Södertälje (R/S-Series Trucks & Buses)' },
   TMB: { make: 'Škoda', country: 'CZ', category: 'passenger', note: 'Škoda Auto a.s. Mladá Boleslav' },
-  VSS: { make: 'SEAT / CUPRA', country: 'ES', category: 'passenger', note: 'SEAT S.A. Martorell' },
+  VSS: { make: 'SEAT / CUPRA', country: 'ES', category: 'passenger', note: 'SEAT / CUPRA S.A. Martorell' },
+  VSE: { make: 'SEAT / Santana', country: 'ES', category: 'passenger', note: 'SEAT / Santana Spain' },
   SCB: { make: 'Bentley', country: 'UK', category: 'passenger', note: 'Bentley Motors Ltd Crewe' },
+  SJA: { make: 'Bentley', country: 'UK', category: 'passenger', body: 'suv', note: 'Bentley Bentayga Crewe' },
+  VF9: { make: 'Bugatti', country: 'FR', category: 'passenger', body: 'coupe', note: 'Bugatti Automobiles S.A.S. Molsheim' },
 
-  // Italian Makers (Ferrari, Maserati, Alfa Romeo, Fiat, Iveco, Piaggio, Aprilia)
+  // Italian Makers (Ferrari, Maserati, Alfa Romeo, Fiat, Abarth, Lancia, Iveco, Piaggio, Aprilia, Moto Guzzi, MV Agusta)
   ZFF: { make: 'Ferrari', country: 'IT', category: 'passenger', body: 'coupe', note: 'Ferrari S.p.A. Maranello' },
   ZAM: { make: 'Maserati', country: 'IT', category: 'passenger', body: 'coupe', note: 'Maserati S.p.A. Modena' },
+  ZN6: { make: 'Maserati', country: 'IT', category: 'passenger', body: 'suv', note: 'Maserati SUV (Levante / Grecale)' },
   ZAR: { make: 'Alfa Romeo', country: 'IT', category: 'passenger', note: 'Alfa Romeo S.p.A.' },
-  ZFA: { make: 'Fiat', country: 'IT', category: 'passenger', note: 'Fiat Auto S.p.A. (Passenger / Ducato Base)' },
+  ZFA: { make: 'Fiat / Abarth', country: 'IT', category: 'passenger', note: 'Fiat Auto S.p.A. (Passenger / Abarth / Ducato Base)' },
+  ZLA: { make: 'Lancia', country: 'IT', category: 'passenger', note: 'Lancia S.p.A.' },
+  ZAC: { make: 'Jeep', country: 'IT', category: 'passenger', body: 'suv', note: 'Jeep Melfi Italy (Renegade / Compass / Avenger)' },
   ZFC: { make: 'Fiat Professional / Iveco', country: 'IT', category: 'truck_van_closed', note: 'Fiat Professional / Iveco Light Commercial' },
   ZCF: { make: 'Iveco', country: 'IT', category: 'truck_heavy', note: 'Iveco S.p.A. (Daily / Eurocargo / S-Way / Crossway Bus)' },
   ZAP: { make: 'Piaggio / Vespa', country: 'IT', category: 'motorcycle', note: 'Piaggio & C. S.p.A. Pontedera' },
   ZD4: { make: 'Aprilia', country: 'IT', category: 'motorcycle', note: 'Aprilia (Piaggio Group) Noale' },
   ZGU: { make: 'Moto Guzzi', country: 'IT', category: 'motorcycle', note: 'Moto Guzzi Mandello del Lario' },
+  ZCG: { make: 'MV Agusta', country: 'IT', category: 'motorcycle', note: 'MV Agusta Motor S.p.A. Varese' },
 
-  // Ford / Volvo / Polestar / French / UK / US / Japanese / Austrian
+  // French / Stellantis / Opel / Dacia (Renault, Peugeot, Citroën, DS, Alpine, Opel, Vauxhall, Dacia)
+  VF1: { make: 'Renault', country: 'FR', category: 'passenger', note: 'Renault S.A.' },
+  VF2: { make: 'Renault', country: 'FR', category: 'truck_van_closed', note: 'Renault Commercial' },
+  VF3: { make: 'Peugeot', country: 'FR', category: 'passenger', note: 'Automobiles Peugeot' },
+  VF4: { make: 'Talbot / Peugeot', country: 'FR', category: 'passenger', note: 'PSA France' },
+  VF6: { make: 'Renault Trucks', country: 'FR', category: 'truck_heavy', note: 'Renault Trucks (T / C / K / Master)' },
+  VF7: { make: 'Citroën', country: 'FR', category: 'passenger', note: 'Automobiles Citroën' },
+  VF8: { make: 'Matra / Renault', country: 'FR', category: 'passenger', note: 'Renault / Matra France' },
+  VR1: { make: 'DS Automobiles', country: 'FR', category: 'passenger', note: 'DS Automobiles (Stellantis)' },
+  VR3: { make: 'Peugeot', country: 'FR', category: 'passenger', note: 'Automobiles Peugeot (CMP/EMP2 Platform)' },
+  VR7: { make: 'Citroën', country: 'FR', category: 'passenger', note: 'Automobiles Citroën (CMP/EMP2 Platform)' },
+  VXK: { make: 'Opel / Vauxhall', country: 'DE', category: 'passenger', note: 'Opel / Vauxhall (Stellantis)' },
+  VXE: { make: 'Opel / Vauxhall Commercial', country: 'DE', category: 'truck_van_closed', note: 'Opel Commercial Vans (Combo / Vivaro / Movano)' },
+  W0L: { make: 'Opel / Vauxhall', country: 'DE', category: 'passenger', note: 'Adam Opel AG Rüsselsheim' },
+  W0V: { make: 'Opel / Vauxhall', country: 'DE', category: 'passenger', note: 'Opel Automobile GmbH' },
+  UU1: { make: 'Dacia', country: 'RO', category: 'passenger', note: 'Automobile Dacia S.A. Mioveni' },
+  VFA: { make: 'Alpine', country: 'FR', category: 'passenger', body: 'coupe', note: 'Alpine Dieppe (A110)' },
+  VJR: { make: 'Ligier', country: 'FR', category: 'quadricycle', note: 'Ligier Group Microcar (L6e)' },
+  VLG: { make: 'Aixam', country: 'FR', category: 'quadricycle', note: 'Aixam-Mega Microcar (L6e)' },
+
+  // Ford (EU, USA, Turkey, Spain, South Africa, India)
   WF0: { make: 'Ford', country: 'DE', category: 'passenger', note: 'Ford-Werke GmbH Cologne (EU Cars & Transit)' },
   '1FA': { make: 'Ford', country: 'US', category: 'passenger', body: 'coupe', note: 'Ford Motor Co. USA (Mustang / GT)' },
+  '1FM': { make: 'Ford', country: 'US', category: 'passenger', body: 'suv', note: 'Ford Motor Co. USA (Explorer / Bronco)' },
   '1FT': { make: 'Ford Trucks', country: 'US', category: 'truck_double_cab', note: 'Ford Motor Co. USA (F-150 / Ranger Pickup)' },
+  '2FM': { make: 'Ford', country: 'US', category: 'passenger', body: 'suv', note: 'Ford Canada (Edge)' },
+  '3FA': { make: 'Ford', country: 'US', category: 'passenger', note: 'Ford Mexico (Fusion / Mustang Mach-E)' },
+  '3FM': { make: 'Ford', country: 'US', category: 'passenger', body: 'suv', note: 'Ford Mexico (Mach-E / Bronco Sport)' },
   '6F1': { make: 'Ford', country: 'DE', category: 'truck_double_cab', note: 'Ford Ranger Double-Cab Pickup' },
   AF9: { make: 'Ford', country: 'DE', category: 'truck_double_cab', note: 'Ford Ranger (South Africa Assembly for EU)' },
+  NM0: { make: 'Ford Otosan', country: 'DE', category: 'truck_van_closed', note: 'Ford Otosan Turkey (Transit Custom / Courier / Puma)' },
+  MAJ: { make: 'Ford', country: 'DE', category: 'passenger', body: 'suv', note: 'Ford EcoSport' },
+  VS6: { make: 'Ford Spain', country: 'ES', category: 'passenger', note: 'Ford España Valencia (Kuga / Mondeo / S-Max)' },
+
+  // Swedish / Dutch / British
   YV1: { make: 'Volvo', country: 'SE', category: 'passenger', note: 'Volvo Car Corporation Gothenburg' },
+  YV4: { make: 'Volvo', country: 'SE', category: 'passenger', body: 'suv', note: 'Volvo SUV (XC40 / XC60 / XC90)' },
   YV2: { make: 'Volvo Trucks', country: 'SE', category: 'truck_heavy', note: 'Volvo Truck Corporation (FH / FM / FMX)' },
   YV3: { make: 'Volvo Buses', country: 'SE', category: 'bus', note: 'Volvo Bus Corporation (9700 / 9900 / 7900)' },
-  VF1: { make: 'Renault', country: 'FR', category: 'passenger', note: 'Renault S.A.' },
-  VF3: { make: 'Peugeot', country: 'FR', category: 'passenger', note: 'Automobiles Peugeot' },
-  VF7: { make: 'Citroën', country: 'FR', category: 'passenger', note: 'Automobiles Citroën' },
-  VF6: { make: 'Renault Trucks', country: 'FR', category: 'truck_heavy', note: 'Renault Trucks (T / C / K / Master)' },
+  LPS: { make: 'Polestar', country: 'SE', category: 'passenger', fuel: 'electric', note: 'Polestar Electric Vehicles' },
+  YS3: { make: 'Saab', country: 'SE', category: 'passenger', note: 'Saab Automobile AB' },
   XLR: { make: 'DAF', country: 'NL', category: 'truck_heavy', note: 'DAF Trucks N.V. Eindhoven (XF / XG / CF)' },
   SBM: { make: 'McLaren', country: 'UK', category: 'passenger', body: 'coupe', note: 'McLaren Automotive Ltd Woking' },
   SCF: { make: 'Aston Martin', country: 'UK', category: 'passenger', body: 'coupe', note: 'Aston Martin Lagonda Gaydon' },
   SAL: { make: 'Land Rover', country: 'UK', category: 'passenger', body: 'suv', note: 'Land Rover Solihull (Defender / Range Rover)' },
   SAJ: { make: 'Jaguar', country: 'UK', category: 'passenger', note: 'Jaguar Cars Ltd' },
+  SAD: { make: 'Jaguar', country: 'UK', category: 'passenger', body: 'suv', note: 'Jaguar SUV (F-PACE / E-PACE / I-PACE)' },
+  SCC: { make: 'Lotus', country: 'UK', category: 'passenger', body: 'coupe', note: 'Lotus Cars Ltd Hethel (Emira / Elise / Exige)' },
   SMT: { make: 'Triumph', country: 'UK', category: 'motorcycle', note: 'Triumph Motorcycles Ltd Hinckley' },
-  VBK: { make: 'KTM / Husqvarna', country: 'AT', category: 'motorcycle', note: 'KTM AG Mattighofen Austria' },
-  '5YJ': { make: 'Tesla', country: 'US', category: 'passenger', fuel: 'electric', note: 'Tesla Inc. USA (Model S / 3)' },
-  '7SA': { make: 'Tesla', country: 'US', category: 'passenger', fuel: 'electric', body: 'suv', note: 'Tesla Inc. USA (Model X / Y)' },
-  LRW: { make: 'Tesla', country: 'DE', category: 'passenger', fuel: 'electric', note: 'Tesla Giga Shanghai / Berlin' },
-  XP7: { make: 'Tesla', country: 'DE', category: 'passenger', fuel: 'electric', body: 'suv', note: 'Tesla Gigafactory Berlin-Brandenburg (Model Y)' },
+  LSJ: { make: 'MG', country: 'UK', category: 'passenger', note: 'MG Motor (SAIC — MG4 / ZS / HS)' },
+
+  // Japanese (Toyota, Lexus, Honda, Nissan, Infiniti, Mazda, Subaru, Suzuki, Mitsubishi, Isuzu, Yamaha, Kawasaki)
+  JTD: { make: 'Toyota', country: 'JP', category: 'passenger', note: 'Toyota Motor Corp. Japan (Passenger)' },
+  JTE: { make: 'Toyota', country: 'JP', category: 'passenger', body: 'suv', note: 'Toyota Motor Corp. Japan (SUV / Land Cruiser / RAV4)' },
+  JTM: { make: 'Toyota', country: 'JP', category: 'passenger', body: 'suv', note: 'Toyota Motor Corp. Japan (RAV4 / bZ4X)' },
+  JTN: { make: 'Toyota', country: 'JP', category: 'passenger', note: 'Toyota Motor Corp. Japan (Corolla / GR86)' },
+  JT1: { make: 'Toyota', country: 'JP', category: 'passenger', note: 'Toyota Motor Corp. Japan (EU Export)' },
+  JTH: { make: 'Lexus', country: 'JP', category: 'passenger', note: 'Lexus (Toyota Motor Corp. Japan)' },
+  JTJ: { make: 'Lexus', country: 'JP', category: 'passenger', body: 'suv', note: 'Lexus SUV (NX / RX / UX / LBX)' },
+  SB1: { make: 'Toyota', country: 'UK', category: 'passenger', note: 'Toyota Motor Manufacturing UK (Corolla / Avensis)' },
+  NMT: { make: 'Toyota', country: 'DE', category: 'passenger', note: 'Toyota Motor Manufacturing Turkey (C-HR / Corolla)' },
+  VNK: { make: 'Toyota', country: 'FR', category: 'passenger', note: 'Toyota Motor Manufacturing France (Yaris / Yaris Cross)' },
+  YAR: { make: 'Toyota', country: 'BE', category: 'passenger', note: 'Toyota Motor Europe (Proace / Aygo X)' },
+  '4T1': { make: 'Toyota', country: 'US', category: 'passenger', note: 'Toyota Motor Manufacturing USA (Camry)' },
+  '5TD': { make: 'Toyota', country: 'US', category: 'passenger', body: 'suv', note: 'Toyota USA (Highlander / Sienna)' },
   JHM: { make: 'Honda', country: 'JP', category: 'passenger', note: 'Honda Motor Co. Japan' },
+  SHH: { make: 'Honda', country: 'UK', category: 'passenger', note: 'Honda UK (Civic)' },
+  SHS: { make: 'Honda', country: 'UK', category: 'passenger', body: 'suv', note: 'Honda UK (CR-V)' },
+  '1HG': { make: 'Honda', country: 'US', category: 'passenger', note: 'Honda USA (Civic / Accord)' },
+  '2HG': { make: 'Honda', country: 'US', category: 'passenger', note: 'Honda Canada' },
   JH2: { make: 'Honda Motorcycles', country: 'JP', category: 'motorcycle', note: 'Honda Motorcycles Japan' },
+  JN1: { make: 'Nissan / Infiniti', country: 'JP', category: 'passenger', note: 'Nissan Motor Co. Japan (GT-R / X-Trail / Micra)' },
+  JN8: { make: 'Nissan / Infiniti', country: 'JP', category: 'passenger', body: 'suv', note: 'Nissan SUV Japan' },
+  SJN: { make: 'Nissan', country: 'UK', category: 'passenger', body: 'suv', note: 'Nissan Sunderland UK (Qashqai / Juke / Leaf)' },
+  VSK: { make: 'Nissan', country: 'ES', category: 'truck_double_cab', note: 'Nissan Motor Ibérica Spain (Navara / Pathfinder)' },
+  '1N4': { make: 'Nissan', country: 'US', category: 'passenger', note: 'Nissan USA' },
+  JMZ: { make: 'Mazda', country: 'JP', category: 'passenger', note: 'Mazda Motor Corp. Hiroshima (EU Spec)' },
+  JM1: { make: 'Mazda', country: 'JP', category: 'passenger', note: 'Mazda Motor Corp. (MX-5 / RX-8 / 3)' },
+  JM3: { make: 'Mazda', country: 'JP', category: 'passenger', body: 'suv', note: 'Mazda SUV (CX-5 / CX-30 / CX-60)' },
+  '3MZ': { make: 'Mazda', country: 'US', category: 'passenger', note: 'Mazda Mexico' },
+  JF1: { make: 'Subaru', country: 'JP', category: 'passenger', note: 'Subaru Corp. Japan (Impreza / WRX / BRZ / XV)' },
+  JF2: { make: 'Subaru', country: 'JP', category: 'passenger', body: 'suv', note: 'Subaru SUV (Forester / Outback / Solterra)' },
+  JSA: { make: 'Suzuki', country: 'JP', category: 'passenger', note: 'Suzuki Motor Corp. Japan (Swift / Jimny / Ignis)' },
+  TSM: { make: 'Suzuki', country: 'HU', category: 'passenger', body: 'suv', note: 'Magyar Suzuki Hungary (Vitara / S-Cross / Swift)' },
+  JS1: { make: 'Suzuki Motorcycles', country: 'JP', category: 'motorcycle', note: 'Suzuki Motor Corp. Japan (Motorcycles)' },
+  JMB: { make: 'Mitsubishi', country: 'JP', category: 'passenger', note: 'Mitsubishi Motors Japan (EU Spec — Outlander / ASX / Lancer)' },
+  JA3: { make: 'Mitsubishi', country: 'JP', category: 'passenger', note: 'Mitsubishi Motors Japan' },
+  JA4: { make: 'Mitsubishi', country: 'JP', category: 'passenger', body: 'suv', note: 'Mitsubishi SUV' },
+  MMB: { make: 'Mitsubishi', country: 'JP', category: 'truck_double_cab', note: 'Mitsubishi Thailand (L200 Pickup / Space Star)' },
+  MP1: { make: 'Isuzu', country: 'JP', category: 'truck_double_cab', note: 'Isuzu Thailand (D-Max Pickup)' },
   JY1: { make: 'Yamaha', country: 'JP', category: 'motorcycle', note: 'Yamaha Motor Co. Japan' },
   JYA: { make: 'Yamaha', country: 'JP', category: 'motorcycle', note: 'Yamaha Motor Co. Japan' },
   VG5: { make: 'Yamaha Europe', country: 'FR', category: 'motorcycle', note: 'MBK / Yamaha Motor Europe' },
   JKA: { make: 'Kawasaki', country: 'JP', category: 'motorcycle', note: 'Kawasaki Heavy Industries Japan' },
-  JS1: { make: 'Suzuki Motorcycles', country: 'JP', category: 'motorcycle', note: 'Suzuki Motor Corp. Japan (Motorcycles)' },
+  JKB: { make: 'Kawasaki', country: 'JP', category: 'motorcycle', note: 'Kawasaki Heavy Industries Japan' },
+
+  // Korean (Hyundai, Kia, Genesis, SsangYong / KGM)
+  KMH: { make: 'Hyundai', country: 'DE', category: 'passenger', note: 'Hyundai Motor Co. Korea (i30 / Ioniq / Kona / Santa Fe)' },
+  KM8: { make: 'Hyundai', country: 'DE', category: 'passenger', body: 'suv', note: 'Hyundai SUV Korea (Tucson / Santa Fe / Kona)' },
+  TMA: { make: 'Hyundai', country: 'CZ', category: 'passenger', note: 'Hyundai Motor Manufacturing Czech Nošovice (Tucson / i30 / Kona EV)' },
+  NLH: { make: 'Hyundai', country: 'DE', category: 'passenger', note: 'Hyundai Assan Turkey (i10 / i20 / Bayon)' },
+  KNA: { make: 'Kia', country: 'DE', category: 'passenger', note: 'Kia Corp. Korea (Picanto / Niro / EV6 / Stinger)' },
+  KND: { make: 'Kia', country: 'DE', category: 'passenger', body: 'suv', note: 'Kia SUV Korea (Sorento / EV9 / Niro)' },
+  U5Y: { make: 'Kia', country: 'SK', category: 'passenger', note: 'Kia Slovakia Žilina (Sportage / Ceed / XCeed)' },
+  KMT: { make: 'Genesis', country: 'DE', category: 'passenger', note: 'Genesis Motor Korea' },
+  KPT: { make: 'SsangYong / KGM', country: 'DE', category: 'passenger', body: 'suv', note: 'KG Mobility / SsangYong Korea' },
+
+  // US & EV / Chinese Makers (Tesla, Jeep, Chevrolet, Dodge, RAM, Cadillac, BYD, NIO, XPeng, Lynk&Co, KTM, Harley, Can-Am)
+  '5YJ': { make: 'Tesla', country: 'US', category: 'passenger', fuel: 'electric', note: 'Tesla Inc. USA (Model S / 3)' },
+  '7SA': { make: 'Tesla', country: 'US', category: 'passenger', fuel: 'electric', body: 'suv', note: 'Tesla Inc. USA (Model X / Y)' },
+  LRW: { make: 'Tesla', country: 'DE', category: 'passenger', fuel: 'electric', note: 'Tesla Giga Shanghai (Model 3 / Y for EU)' },
+  XP7: { make: 'Tesla', country: 'DE', category: 'passenger', fuel: 'electric', body: 'suv', note: 'Tesla Gigafactory Berlin-Brandenburg (Model Y)' },
+  LC0: { make: 'BYD', country: 'DE', category: 'passenger', fuel: 'electric', note: 'BYD Auto (Atto 3 / Seal / Dolphin / Seal U)' },
+  LGX: { make: 'BYD', country: 'DE', category: 'passenger', fuel: 'electric', note: 'BYD Auto Passenger Vehicles' },
+  L6T: { make: 'Lynk & Co / Geely', country: 'SE', category: 'passenger', note: 'Geely / Lynk & Co (01 PHEV / 02 EV)' },
+  '1C4': { make: 'Jeep', country: 'US', category: 'passenger', body: 'suv', note: 'Jeep USA (Wrangler / Grand Cherokee)' },
+  '1G1': { make: 'Chevrolet', country: 'US', category: 'passenger', body: 'coupe', note: 'Chevrolet USA (Corvette / Camaro)' },
+  '1G6': { make: 'Cadillac', country: 'US', category: 'passenger', note: 'Cadillac USA' },
+  '1GC': { make: 'Chevrolet Trucks', country: 'US', category: 'truck_double_cab', note: 'Chevrolet Silverado / Colorado' },
+  '1C6': { make: 'RAM', country: 'US', category: 'truck_double_cab', note: 'RAM Trucks USA (RAM 1500)' },
+  '2C3': { make: 'Dodge / Chrysler', country: 'US', category: 'passenger', note: 'Dodge Challenger / Charger' },
+  VBK: { make: 'KTM / Husqvarna', country: 'AT', category: 'motorcycle', note: 'KTM AG Mattighofen Austria' },
   '1HD': { make: 'Harley-Davidson', country: 'US', category: 'motorcycle', note: 'Harley-Davidson Motor Co. USA' },
+  '5HD': { make: 'Harley-Davidson', country: 'US', category: 'motorcycle', note: 'Harley-Davidson (EU Export)' },
   '3JB': { make: 'Can-Am (BRP)', country: 'US', category: 'quadricycle', note: 'BRP Can-Am ATV / Side-by-Side / Spyder' },
+  '4XA': { make: 'Polaris', country: 'US', category: 'quadricycle', note: 'Polaris ATV / RZR / Ranger' },
+  LCE: { make: 'CFMOTO', country: 'DE', category: 'quadricycle', note: 'CFMOTO ATV / Motorcycle' },
+  LVV: { make: 'Chery / Omoda / Jaecoo', country: 'DE', category: 'passenger', body: 'suv', note: 'Chery Automobile (Omoda / Jaecoo EU)' },
+  LMG: { make: 'XPeng', country: 'DE', category: 'passenger', fuel: 'electric', note: 'XPeng Motors (G6 / G9 / P7 EV)' },
+  LNB: { make: 'XPeng / BAIC', country: 'DE', category: 'passenger', fuel: 'electric', note: 'XPeng / BAIC Electric Vehicles' },
+  LJ1: { make: 'NIO', country: 'DE', category: 'passenger', fuel: 'electric', note: 'NIO Electric Vehicles (ET5 / ET7 / EL6 / EL7)' },
+  LSA: { make: 'MG', country: 'UK', category: 'passenger', note: 'SAIC MG Motor' },
+  LBV: { make: 'BMW Brilliance', country: 'DE', category: 'passenger', note: 'BMW Brilliance (iX3)' },
+  MAL: { make: 'Hyundai', country: 'DE', category: 'passenger', note: 'Hyundai Motor India (i10 / i20)' },
+  MRH: { make: 'Honda', country: 'JP', category: 'passenger', note: 'Honda (HR-V / Jazz / Civic)' },
+  ZDC: { make: 'Honda Italia', country: 'IT', category: 'motorcycle', note: 'Honda Italia Industriale (SH / Forza / CB)' },
+  NLA: { make: 'Honda', country: 'DE', category: 'passenger', note: 'Honda Turkey (Civic)' },
+  MBH: { make: 'Suzuki', country: 'JP', category: 'passenger', note: 'Maruti Suzuki (Ignis / Swift / Baleno)' },
+  '7JR': { make: 'Volvo', country: 'US', category: 'passenger', note: 'Volvo Cars Charleston USA (EX90 / S60)' },
+  '3C4': { make: 'Jeep / Dodge', country: 'US', category: 'passenger', body: 'suv', note: 'Stellantis Mexico (Compass / Freemont)' },
+  KNM: { make: 'Renault Korea', country: 'FR', category: 'passenger', body: 'suv', note: 'Renault Korea (Koleos / Arkana)' },
 };
 
 /**
@@ -726,8 +1370,20 @@ export function cleanVin(rawVin) {
   const s = String(rawVin).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (s.length !== 17) return null;
   if (/[IOQ]/.test(s)) return null; // ISO 3779 forbids I, O, Q
-  // Reject obvious all-zero, repeated dummy strings, or seller-masked 'XXX' serial suffixes
-  if (/^(.)\1{10,}$/.test(s) || /^0{6,}/.test(s.slice(11)) || /X{3,}$/.test(s)) return null;
+  // Reject obvious all-zero, repeated dummy strings, seller-masked 'XXX' suffixes, or EU "call me" placeholders (e.g. ZADZW00000000000N)
+  if (
+    /^(.)\1{9,}$/.test(s) ||
+    /0{5,}/.test(s) ||
+    /X{3,}$/.test(s) ||
+    /^X{4,}/i.test(s) ||
+    /(?:ZADZW|BRAKV|PODAM|PYTAC|TELEF|NIEWI|WYSLI|SKONT|SPRAW|NIEPO|DUMMY|FAKEV|TESTV|NOVIN|ASKME|CALLM|12345678)/.test(s) ||
+    /(.)\1{6,}/.test(s)
+  ) {
+    return null;
+  }
+  const digitCount = (s.match(/\d/g) || []).length;
+  const letterCount = (s.match(/[A-Z]/g) || []).length;
+  if (digitCount < 3 || letterCount < 2) return null;
   return s;
 }
 
@@ -966,7 +1622,7 @@ export async function decodeVin(rawVin, fallbackYear = null, { fastLocal = false
     decodedYear ||
     fallbackYear ||
     (yearChar !== '0' && nhtsa?.modelYear ? nhtsa.modelYear : null) ||
-    2018;
+    null;
 
   // Determine vehicle category
   let vehicleCategory = vdsMatch?.category || wmiEntry?.category || 'passenger';
@@ -997,17 +1653,18 @@ export async function decodeVin(rawVin, fallbackYear = null, { fastLocal = false
   // Check if one of our MODEL_PROFILES or GREEK_IMPORTER_LTPF_CATALOG matches the decoded make/model
   const combinedTitle = `${make} ${model} ${variant}`;
   const profile = MODEL_PROFILES.find((p) => p.matchRe.test(combinedTitle));
-  const greekImporterMatch = lookupGreekImporterLtpf(combinedTitle, modelYear);
+  const safeLookupYear = modelYear || fallbackYear || new Date().getFullYear();
+  const greekImporterMatch = lookupGreekImporterLtpf(combinedTitle, safeLookupYear);
   const isRoadster = /roadster|cabrio|spyder|convertible/i.test(combinedTitle);
 
   const listPriceEur =
     vdsMatch?.listPriceEur ||
-    (profile
+    (profile && modelYear
       ? profile.listPriceRangeByYear(modelYear, isRoadster, combinedTitle).mid
       : greekImporterMatch?.ltpfEur || null);
   const co2 =
     vdsMatch?.co2 ??
-    (profile
+    (profile && modelYear
       ? profile.co2RangeByYear(modelYear, isRoadster, combinedTitle).mid
       : greekImporterMatch?.co2 ?? null);
 
@@ -1066,13 +1723,48 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
   let visibleText = '';
   let fetchMethod = 'http';
 
-  // Try Playwright page in warm context first so JS-rendered specs & __NEXT_DATA__ are accessible
-  if (browserContext) {
+  // Use fast native HTTP fetch first for SSR/__NEXT_DATA__ portals (~300-600ms),
+  // reserving Playwright warm-context for JS/cookie-gated portals or HTTP 403 fallbacks.
+  const needsBrowserFirst = /(?:car\.gr|mobile\.de|theparking\.eu|autouncle\.de)/i.test(targetUrl);
+  if (!needsBrowserFirst) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6500);
+      const res = await fetch(targetUrl, {
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9,de;q=0.8',
+        },
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const bodyHtml = await res.text();
+        if (bodyHtml.length > 2500 && !/Just a moment|cf-challenge|Access Denied/i.test(bodyHtml.slice(0, 1500))) {
+          html = bodyHtml;
+          const titleM = bodyHtml.match(/<title[^>]*>([^<]+)<\/title>/i);
+          pageTitle = titleM ? titleM[1].trim() : '';
+          visibleText = html
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ');
+          fetchMethod = 'http-fast';
+        }
+      }
+    } catch {
+      // Fallback to Playwright warm context below
+    }
+  }
+
+  // Try Playwright page in warm context when portal requires browser session or HTTP returned 403/empty
+  if (!html && browserContext) {
     let page = null;
     try {
       page = await browserContext.newPage();
-      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 14000 });
-      await page.waitForTimeout(800);
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+      await page.waitForTimeout(600);
       html = await page.content();
       pageTitle = await page.title();
       visibleText = await page.evaluate(() => document.body?.innerText || '');
@@ -1088,7 +1780,7 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
     const res = await fetch(targetUrl, {
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
         'Accept-Language': 'en-US,en;q=0.9,de;q=0.8',
       },
     });
@@ -1214,57 +1906,9 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
     }
   }
 
-  // Also search for plaintext 17-character VINs in structured JSON and page text (including glued "vin1FA6P8...")
-  const structuredVinPatterns = [
-    /"(?:vin|vehicleIdentificationNumber|chassisNumber|vinNumber|fahrgestellnummer)"\s*:\s*"([A-HJ-NPR-Z0-9]{17})"/gi,
-    /(?:VIN|Fahrgestellnummer|Numer VIN|Serie sasiu|Telaio|Chassis|Αρ\.?\s*Πλαισίου)\s*[:#-]?\s*([A-HJ-NPR-Z0-9]{17})(?=$|[^A-HJ-NPR-Z0-9])/gi,
-  ];
-  for (const pat of structuredVinPatterns) {
-    let m;
-    while ((m = pat.exec(html)) !== null) {
-      const cleaned = cleanVin(m[1]);
-      if (cleaned) vinCandidates.add(cleaned);
-    }
-  }
-
-  // Also scan visible text for 17-char strings starting with known automotive WMI prefixes
-  let m;
-  while ((m = VIN_REGEX_GLOBAL.exec(visibleText)) !== null) {
-    const cand = cleanVin(m[1]);
-    if (cand && (WMI_DATABASE[cand.slice(0, 3)] || WMI_DATABASE[cand.slice(0, 2)])) {
-      vinCandidates.add(cand);
-    }
-  }
-
-  // Partial VIN Overlap Reconstruction: if a seller splits a 17-char VIN across description ("vin1FA6P8CF9K51410")
-  // and a table cell ("VIN: K5141066"), merge overlapping prefix (11-16 chars) + tail (6-10 chars) into 17 chars!
-  if (vinCandidates.size === 0) {
-    const prefixSet = new Set();
-    const tailSet = new Set();
-    const prefRe = /(?:^|[^A-HJ-NPR-Z0-9]|vin)([1-59A-HJ-NPR-Z][A-HJ-NPR-Z0-9]{10,15})(?=$|[^A-HJ-NPR-Z0-9])/gi;
-    let pm;
-    while ((pm = prefRe.exec(visibleText)) !== null) {
-      const p = pm[1].toUpperCase();
-      if (WMI_DATABASE[p.slice(0, 3)] || WMI_DATABASE[p.slice(0, 2)]) prefixSet.add(p);
-    }
-    const tailRe = /\b(?:VIN)?\s*[:#-]?\s*([A-HJ-NPR-Z0-9]{2}\d{5,8})\b/gi;
-    let tm;
-    while ((tm = tailRe.exec(visibleText)) !== null) {
-      tailSet.add(tm[1].toUpperCase());
-    }
-    for (const pref of prefixSet) {
-      for (const tail of tailSet) {
-        for (let k = Math.min(8, pref.length, tail.length); k >= 3; k--) {
-          if (pref.slice(-k) === tail.slice(0, k)) {
-            const merged = pref + tail.slice(k);
-            const cleanedMerged = cleanVin(merged);
-            if (cleanedMerged) {
-              vinCandidates.add(cleanedMerged);
-            }
-          }
-        }
-      }
-    }
+  // Also search for plaintext 17-character VINs using our concurrency-safe 12-language + 220-WMI + split-VIN extractor
+  for (const cand of extractVinsFromText(`${nextAdvert?.description || ''}\n${visibleText}`, { rawHtml: html })) {
+    vinCandidates.add(cand);
   }
 
   const pd = nextAdvert?.parametersDict || {};
@@ -1292,6 +1936,13 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
     visibleText.match(/\bKenteken\s*[:\s]+([A-Z0-9]{1,3}-[A-Z0-9]{1,3}-[A-Z0-9]{1,3})\b/i);
   if (kentekenMatch && /marktplaats\.nl|autoscout24/i.test(targetUrl)) {
     rdwDetail = await lookupDutchRdwByKenteken(kentekenMatch[1]);
+  }
+
+  // Special handler 3: Belgian Car-Pass public VHR lookup (`2dehands.be` & Belgian `autoscout24.com`)
+  let carPassDetail = null;
+  const carPassMatch = html.match(/https:\/\/public\.car-pass\.be\/vhr\/[a-z0-9-]+/i);
+  if (carPassMatch) {
+    carPassDetail = await lookupBelgianCarPass(carPassMatch[0]);
   }
 
   const foundVin = [...vinCandidates][0] || null;
@@ -1343,20 +1994,22 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
   // CO2 (g/km)
   const pdCo2 = pd.co2_emissions?.values?.[0]?.value ? Number(pd.co2_emissions.values[0].value) : null;
   const co2Match =
+    html.match(/"co2emissionInGramPerKmWithFallback"\s*:\s*(?:\{\s*"raw"\s*:\s*)?(\d{1,3})\b/i) ||
     combinedSource.match(/\b(\d{1,3})\s*g\s*\/\s*km\b/i) ||
     html.match(/"co2(?:Emission|Emissions|Value|_emissions)?"\s*:\s*"?(\d{1,3})"?\b/i);
-  const co2 = pdCo2 ?? (co2Match ? Number(co2Match[1]) : decodedVin?.co2 ?? null);
+  const co2 =
+    pdCo2 ??
+    (carPassDetail?.active && carPassDetail.co2 != null ? carPassDetail.co2 : null) ??
+    (co2Match ? Number(co2Match[1]) : decodedVin?.co2 ?? null);
 
-  // Engine Displacement (cc) — supports space-formatted numbers like "1 499 cm3"
-  const pdCc = pd.engine_capacity?.values?.[0]?.value
-    ? Number(pd.engine_capacity.values[0].value)
-    : null;
+  // Engine Displacement (cc) — safely strips cm3/cm³ to avoid the 14993cc bug
+  const pdCc = parseDisplacementCc(pd.engine_capacity?.values?.[0]?.value);
   const ccMatch =
-    combinedSource.match(/\b([1-8][\s.,]\d{3}|\d{3,4})\s*(?:cm³|cm3|ccm|cc|κ\.εκ\.)\b/i) ||
-    html.match(/"(?:engineSize|displacement|cubicCapacity|engine_capacity)"\s*:\s*"?(\d{3,5})"?\b/i);
+    html.match(/"(?:rawDisplacementInCCM|displacementInCCM|engineSize|displacement|cubicCapacity|engine_capacity)"\s*:\s*"?(\d{3,5})"?\b/i) ||
+    combinedSource.match(/\b([1-8][\s.,]\d{3}|\d{3,4})\s*(?:cm³|cm3|ccm|cc|κ\.εκ\.)\b/i);
   const cc =
     pdCc ||
-    (ccMatch ? Number(String(ccMatch[1]).replace(/[\s.,]/g, '')) : decodedVin?.cc || null);
+    (ccMatch ? parseDisplacementCc(ccMatch[1]) : decodedVin?.cc || null);
 
   // Fuel / Drivetrain — avoid running normalizeFuelType on full visibleText (which contains portal filter menus with "Hybrid/Plug-in")
   const pdFuelRaw =
@@ -1386,8 +2039,7 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
   if (nextAdvert?.price?.value) {
     const rawVal = Number(nextAdvert.price.value);
     const curr = String(nextAdvert.price.currency || 'EUR').toUpperCase();
-    const fx = { EUR: 1, PLN: 4.3, RON: 4.97, CZK: 25.2, HUF: 395, SEK: 11.4, CHF: 0.94, GBP: 0.84 };
-    priceEur = Math.round(rawVal / (fx[curr] || 1));
+    priceEur = Math.round(rawVal / getFxRate(curr));
   }
 
   // Origin Country from URL domain
@@ -1463,12 +2115,15 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
         ? `${fetchMethod}+sauto-json-api`
         : rdwDetail
           ? `${fetchMethod}+dutch-rdw-kenteken`
-          : fetchMethod,
+          : carPassDetail?.active
+            ? `${fetchMethod}+belgian-carpass`
+            : fetchMethod,
     pageTitle: nextAdvert?.title || sautoDetail?.title || pageTitle || null,
     vinFound: Boolean(foundVin),
     vin: foundVin,
     vinHiddenByPortal: !foundVin && olxVinHiddenByPortal,
     decodedVin,
+    carPassDetail: carPassDetail?.active ? carPassDetail : null,
     vinPortalNote: decryptedOlxVin
       ? `Decrypted protected 17-character VIN (${foundVin}) + First Registration (${decryptedOlxRegDate || registration || '—'})${decryptedOlxPlate ? ` + Plate (${decryptedOlxPlate})` : ''} from OLX/Otomoto AES-256-GCM payload ("Wyświetl VIN").`
       : sautoDetail?.vin
@@ -1478,8 +2133,10 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
           : olxVinHiddenByPortal
             ? 'This ad HAS a VIN (the portal flags has_vin=1), but OLX/Otomoto/Autovit/Standvirtual now reveal it only after a captcha ("Wyświetl VIN" / "Vezi VIN-ul"), so it cannot be read automatically. Open the ad, reveal the VIN yourself and enter it above (or use "Add VIN" on the card) to unlock the exact customs valuation.'
             : rdwDetail
-            ? `Marktplaats.nl / Dutch RDW privacy rules omit the 17-char VIN publicly, but verified Dutch Kenteken (${rdwDetail.licensePlate}) via opendata.rdw.nl -> Exact 1st Reg: ${rdwDetail.registrationFullDate || registration} • Catalog Price: €${(rdwDetail.rdwCatalogPriceEur || 0).toLocaleString('en-US')}.`
-            : 'Portal omits or masks the 17-character VIN on public pages (standard policy on DE/AT/IT/BE/ES/GR portals); request the Zulassungsbescheinigung Teil I / CoC or enter the VIN manually above to decode the exact factory build sheet.',
+              ? `Marktplaats.nl / Dutch RDW privacy rules omit the 17-char VIN publicly, but verified Dutch Kenteken (${rdwDetail.licensePlate}) via opendata.rdw.nl -> Exact 1st Reg: ${rdwDetail.registrationFullDate || registration} • Catalog Price: €${(rdwDetail.rdwCatalogPriceEur || 0).toLocaleString('en-US')}.`
+              : carPassDetail?.active
+                ? `Verified Official Belgian Car-Pass VHR (${carPassDetail.odometerReadingsCount} odometer readings, latest ${carPassDetail.latestCarPassKm?.toLocaleString('en-US') || '—'} km on ${carPassDetail.latestCarPassDate || '—'} • ${carPassDetail.euroClass || 'Euro —'} • ${carPassDetail.co2 ?? '—'} g/km CO2).`
+                : 'Portal omits or masks the 17-character VIN on public pages (standard policy on DE/AT/IT/BE/ES/GR portals); request the Zulassungsbescheinigung Teil I / CoC or enter the VIN manually above to decode the exact factory build sheet.',
     extractedSpecs: {
       title: nextAdvert?.title || sautoDetail?.title || decodedVin?.variant || null,
       sellerDescription:
@@ -1501,21 +2158,30 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
       priceEur,
       country,
       year: resYear || null,
-      registration,
+      registration: registration || carPassDetail?.registration || null,
       registrationFullDate:
         decryptedOlxRegDate ||
         sautoDetail?.registrationFullDate ||
         rdwDetail?.registrationFullDate ||
+        carPassDetail?.registrationFullDate ||
         parsedDescFullDate ||
         null,
-      licensePlate: decryptedOlxPlate || rdwDetail?.licensePlate || null,
+      licensePlate:
+        decryptedOlxPlate ||
+        rdwDetail?.licensePlate ||
+        (kentekenMatch ? kentekenMatch[1].toUpperCase() : null) ||
+        null,
+      carPass: carPassDetail?.active ? carPassDetail : null,
+      rdwCatalogPriceEur: rdwDetail?.rdwCatalogPriceEur || null,
+      rdwNetPreTaxEur: rdwDetail?.rdwNetPreTaxEur || null,
+      brutoBpmEur: rdwDetail?.brutoBpmEur || null,
       mileageKm,
       co2: co2 ?? rdwDetail?.co2 ?? null,
       cc: cc || sautoDetail?.cc || rdwDetail?.cc || null,
       fuel,
       body,
       seats: seats || rdwDetail?.seats || null,
-      euroClass,
+      euroClass: euroClass || carPassDetail?.euroClass || null,
       vatDeductible: vatDeductible || Boolean(sautoDetail?.vatDeductible),
       marginScheme,
       inferredCategory,
@@ -1943,7 +2609,7 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
     (async () => {
       try {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3500);
+        const timer = setTimeout(() => ctrl.abort(), 2300);
         const shUrl = `https://${vin.toLowerCase()}.saleshistory.org/`;
         const res = await fetch(shUrl, {
           signal: ctrl.signal,
@@ -2145,7 +2811,7 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
   if (bidCarsByHit) {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3500);
+      const timer = setTimeout(() => ctrl.abort(), 2300);
       const bcRes = await fetch(bidCarsByHit.url, { signal: ctrl.signal, headers: uaHeaders });
       clearTimeout(timer);
       if (bcRes.ok) {
@@ -2669,12 +3335,16 @@ export async function runOpenRouterSemanticForensics({
   return {
     ok: true,
     engine: 'deep_semantic_multilingual_fallback',
-    model: '11-Lang Semantic Clause & Color-Diff Engine (OpenRouter key returned HTTP ' + (openRouterStatus || 401) + ')',
-    openRouterStatus: openRouterStatus || 401,
+    model: apiKey
+      ? '11-Lang Semantic Clause & Color-Diff Engine (OpenRouter HTTP ' + (openRouterStatus || 'ERR') + ')'
+      : 'Built-in 11-Language Deterministic Forensics',
+    openRouterStatus: apiKey ? (openRouterStatus || 0) : null,
     openRouterNote:
-      openRouterStatus === 401
-        ? 'Configured OpenRouter key returned HTTP 401 ("User not found"). Paste an active sk-or-v1-... key below to switch from built-in Semantic NLP to live Gemini 2.5 Flash.'
-        : null,
+      apiKey && openRouterStatus === 401
+        ? 'Configured OpenRouter key returned HTTP 401 ("User not found"). Paste an active sk-or-v1-... key below to enable live LLM synthesis.'
+        : !apiKey
+          ? 'Running built-in 11-language deterministic forensics (optional: add an OpenRouter API key to enable live LLM synthesis).'
+          : null,
     tookMs: Date.now() - t0,
     colorMismatchAlert,
     englishSummary: englishSummaryParts.join(' '),
@@ -2693,7 +3363,7 @@ export async function runOpenRouterSemanticForensics({
  *  2. 11-Language NLP Accident, Damage, US-Import, Service History & Inspection Forensics
  *  3. Live Open-Web VIN OSINT Search (Copart / IAAI / BidFax / Stat.vin salvage archives + StolenCars24)
  *  4. Official Government Registry APIs (Dutch RDW Kenteken + US NHTSA vPIC + EU KBA / RAPEX Safety Recalls)
- *  5. Cross-Portal Sighting, Twin-Ad Detection & Odometer/Price Plausibility Audit across all 15 portals
+ *  5. Cross-Portal Sighting, Twin-Ad Detection & Odometer/Price Plausibility Audit across all 23 portals
  *  6. Composite Importer Confidence Score (0–100) & Risk Verdict
  */
 export async function runDeepVehicleResearch({
@@ -2785,7 +3455,7 @@ export async function runDeepVehicleResearch({
     (vinDossier?.make && vinDossier?.model ? `${vinDossier.make} ${vinDossier.model}` : 'Vehicle');
 
   // Step 4: Cross-Portal Exact & Fuzzy Twin Detection + Odometer & Market Price Plausibility
-  const regYear = resolvedYear || vinDossier?.modelYear || 2018;
+  const regYear = resolvedYear || vinDossier?.modelYear || new Date().getFullYear();
   const ageYears = Math.max(1, 2026 - Number(regYear));
   const kmPerYear = mileageKm ? Math.round(mileageKm / ageYears) : null;
 
@@ -3693,7 +4363,7 @@ export async function runDeepVehicleResearch({
  * 2. Official Greek Customs Pre-Tax Retail Price (ΛΤΠΦ) under ΑΑΔΕ Α.1043/2025
  * 3. Live NHTSA Safety Recalls API (`api.nhtsa.gov/recalls/recallsByVehicle`)
  * 4. Live Dutch RDW Government Registry (`opendata.rdw.nl`) when a Dutch Kenteken is provided
- * 5. Cross-Portal Sighting & Odometer/Price Consistency Check across our 15 EU portals
+ * 5. Cross-Portal Sighting & Odometer/Price Consistency Check across our 23 EU portals
  * 6. Direct 1-click links to free national government registries (CEPiK PL, KontrolaTachometru CZ, RDW NL, AutoDNA Pre-Check)
  */
 export async function buildFreeVinHistoryDossier({

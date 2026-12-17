@@ -2594,8 +2594,643 @@
       margin-bottom: 8px;
     }
 
+    /* ==========================================================================
+       SIMPLIFIED TOP-BAR WORKSPACE OVERHAUL (Clean, Uncluttered, Zero-Freeze)
+       ========================================================================== */
+    body {
+      background: var(--bg-subtle);
+    }
+
+    body.auth-locked .app-shell,
+    body.auth-locked .modal-backdrop {
+      display: none !important;
+    }
+
+    .app-shell {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-subtle);
+    }
+
+    .app-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 54px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex-shrink: 0;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .topbar-actions::-webkit-scrollbar {
+      display: none;
+    }
+
+    .nav-btn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      color: var(--fg-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: all var(--dur-fast) ease;
+    }
+
+    .nav-btn:hover {
+      border-color: var(--border-hover);
+      color: var(--fg);
+      background: var(--bg-hover);
+    }
+
+    .nav-btn.ghost {
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .nav-btn.ghost:hover {
+      background: var(--bg-hover);
+      border-color: var(--border);
+    }
+
+    .app-main {
+      width: 100%;
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 20px 20px 56px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+
+    .app-main.is-idle {
+      justify-content: center;
+      padding-top: 48px;
+      padding-bottom: 84px;
+    }
+
+    /* Unified Search Container */
+    .search-shell {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .app-main.is-idle .search-shell {
+      max-width: 780px;
+      margin: 0 auto;
+      text-align: center;
+    }
+
+    .idle-heading {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .app-main.is-idle .idle-heading {
+      display: flex;
+    }
+
+    .idle-heading h1 {
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      color: var(--fg);
+      line-height: 1.2;
+    }
+
+    .idle-heading p {
+      font-size: 13.5px;
+      color: var(--fg-secondary);
+      max-width: 580px;
+      margin: 0 auto;
+    }
+
+    .search-bar-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #FFFFFF;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-lg);
+      padding: 6px 6px 6px 14px;
+      box-shadow: var(--shadow-card);
+      transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+    }
+
+    .search-bar-row:focus-within {
+      border-color: var(--accent);
+      box-shadow: var(--focus-ring), var(--shadow-card);
+    }
+
+    .search-bar-row input[type="text"],
+    .search-bar-row input[type="text"]:focus {
+      flex: 1;
+      min-width: 0;
+      border: none !important;
+      outline: none !important;
+      box-shadow: none !important;
+      background: transparent !important;
+      font-size: 14.5px;
+      color: var(--fg);
+      height: 36px;
+      padding: 0 !important;
+    }
+
+    .search-bar-row input[type="text"]::placeholder {
+      color: var(--fg-faint);
+    }
+
+    .btn-search-primary {
+      height: 36px;
+      padding: 0 18px;
+      border-radius: var(--radius-md);
+      border: none;
+      background: var(--ink-btn);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background var(--dur-fast) ease;
+    }
+
+    .btn-search-primary:hover:not(:disabled) {
+      background: var(--ink-btn-hover);
+    }
+
+    .btn-search-primary:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .btn-stop-scan {
+      display: none;
+      height: 36px;
+      padding: 0 13px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--danger-border);
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn-stop-scan.visible {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .btn-filters-toggle {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--fg-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all var(--dur-fast) ease;
+    }
+
+    .btn-filters-toggle:hover,
+    .btn-filters-toggle.active {
+      border-color: var(--border-hover);
+      background: #FFFFFF;
+      color: var(--fg);
+    }
+
+    .filter-count-dot {
+      display: none;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .filter-count-dot.visible {
+      display: inline-flex;
+    }
+
+    /* Collapsible 1-Row Filter Drawer */
+    .filters-drawer {
+      display: none;
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      text-align: left;
+    }
+
+    .filters-drawer.open {
+      display: block;
+    }
+
+    .filters-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
+      gap: 10px;
+      align-items: end;
+    }
+
+    .filters-grid .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .filters-grid label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--fg-muted);
+    }
+
+    .filters-grid input,
+    .filters-grid select {
+      height: 32px;
+      padding: 0 8px;
+      border: 1px solid var(--border-input);
+      border-radius: var(--radius-sm);
+      background: #FFFFFF;
+      font-size: 12.5px;
+      color: var(--fg);
+      width: 100%;
+      min-width: 0;
+    }
+
+    /* Quick Example Chips (Only Prominent in Idle State) */
+    .idle-presets {
+      display: none;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 7px;
+      margin-top: 6px;
+    }
+
+    .app-main.is-idle .idle-presets {
+      display: flex;
+    }
+
+    .idle-preset-chip {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      color: var(--fg-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all var(--dur-fast) ease;
+    }
+
+    .idle-preset-chip:hover {
+      border-color: var(--fg);
+      color: var(--fg);
+      background: #FFFFFF;
+      transform: translateY(-1px);
+    }
+
+    /* Results Workspace (hidden while idle) */
+    .results-workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .app-main.is-idle .results-workspace {
+      display: none;
+    }
+
+    /* Compact 4-Stat Strip */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .stat-tile {
+      padding: 12px 16px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .stat-tile:last-child {
+      border-right: none;
+    }
+
+    .stat-kicker {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-muted);
+    }
+
+    .stat-value {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--fg);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .stat-sub {
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Compact Filter & Portal Bar */
+    .results-toolbar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .toolbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .quick-toggles {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .results-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 14px;
+    }
+
+    .vehicle-card {
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+    }
+
+    .vehicle-card:hover {
+      border-color: var(--border-hover);
+      box-shadow: var(--shadow-card);
+    }
+
+    .vehicle-card.is-crashed {
+      border-color: var(--danger-border);
+    }
+
+    .card-body {
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+
+    .card-title-clean {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--fg);
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      letter-spacing: -0.01em;
+    }
+
+    .card-meta-line {
+      font-size: 12px;
+      color: var(--fg-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-actions-clean {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 2px;
+    }
+
+    .btn-card-primary {
+      flex: 1;
+      height: 32px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--ink-btn);
+      background: var(--ink-btn);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background var(--dur-fast) ease;
+    }
+
+    .btn-card-primary:hover {
+      background: var(--ink-btn-hover);
+    }
+
+    .btn-card-ghost {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-input);
+      background: #FFFFFF;
+      color: var(--fg-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all var(--dur-fast) ease;
+    }
+
+    .btn-card-ghost:hover {
+      border-color: var(--border-hover);
+      color: var(--fg);
+      background: var(--bg-hover);
+    }
+
+    .btn-card-ghost.saved {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .load-more-wrap {
+      display: none;
+      justify-content: center;
+      padding-top: 8px;
+    }
+
+    .load-more-wrap.visible {
+      display: flex;
+    }
+
+    .btn-load-more {
+      height: 36px;
+      padding: 0 20px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-input);
+      background: #FFFFFF;
+      color: var(--fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .btn-load-more:hover {
+      border-color: var(--fg);
+      background: var(--bg-hover);
+    }
+
+    @media (max-width: 960px) {
+      .filters-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .stats-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .stat-tile {
+        border-bottom: 1px solid var(--border);
+      }
+    }
+
+    @media (max-width: 600px) {
+      .app-topbar {
+        padding: 0 12px;
+        gap: 8px;
+      }
+      .app-topbar .autosave-pill {
+        display: none;
+      }
+      .nav-btn {
+        height: 28px;
+        padding: 0 8px;
+        font-size: 11.5px;
+      }
+      .portal-tape {
+        flex-wrap: nowrap !important;
+        overflow-x: auto;
+        padding-bottom: 4px;
+        scrollbar-width: none;
+      }
+      .portal-tape::-webkit-scrollbar {
+        display: none;
+      }
+      .portal-tape .portal-pill {
+        flex-shrink: 0;
+      }
+      .app-main {
+        padding: 14px 12px 48px;
+      }
+      .search-bar-row {
+        flex-wrap: wrap;
+        padding: 8px;
+      }
+      .search-bar-row input[type="text"] {
+        width: 100%;
+        flex: 1 0 100%;
+        padding: 0 4px;
+      }
+      .btn-search-primary,
+      .btn-filters-toggle,
+      .btn-stop-scan {
+        flex: 1;
+        justify-content: center;
+      }
+      .filters-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .results-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
     @media print {
-      body > header, body > main { display: none !important; }
+      body > .app-shell { display: none !important; }
       .modal-backdrop {
         position: static !important;
         display: block !important;
@@ -2631,7 +3266,7 @@
       <div>
         <h1 class="auth-gate-title" id="authGateTitle">Operator Workspace Gate</h1>
         <p class="auth-gate-desc">
-          Enter the workspace access password to unlock 15 European vehicle portals, statutory Greek customs valuation (Law 5162/2024), and VIN forensic tools.
+          Enter the workspace access password to unlock 23 European vehicle portals, statutory Greek customs valuation (ν. 5222/2025 &amp; ν. 5313/2026), and VIN forensic tools.
         </p>
       </div>
 
@@ -2666,229 +3301,209 @@
       </form>
 
       <div class="auth-gate-footer">
-        <span>15 EU PORTALS · AADE ICISnet</span>
+        <span>23 EU PORTALS · AADE ICISnet</span>
         <span>SESSION COOKIE · 30D</span>
       </div>
     </div>
   </div>
 
-  <!-- MERCURY SPLIT APPLICATION SHELL (Matches C:\Users\iakwv\Downloads\PII) -->
-  <div class="page-shell">
+  <!-- SIMPLIFIED TOP-BAR WORKSPACE SHELL -->
+  <div class="app-shell">
+    <header class="app-topbar">
+      <div class="topbar-left">
+        <a href="#" class="brand" id="brandResetBtn" title="Return to search">
+          <span class="brand-mark">A</span>
+          <span>ARGON</span>
+        </a>
+        <div class="autosave-pill" id="portalStatusPill" role="status" title="23 European portals + Greek customs live">
+          <span class="autosave-dot"></span>
+          <span>23 Portals</span>
+        </div>
+      </div>
 
-    <!-- LEFT RAIL: MERCURY INSTITUTIONAL SIDEBAR -->
-    <aside class="dossier-rail" aria-label="Sourcing & Customs Controls">
-      <div class="sidebar-top">
-        <div class="sidebar-brand-row" style="border-bottom:none;padding-bottom:4px;">
-          <a href="#" class="brand">
-            <span class="brand-mark">A</span>
-            <span>ARGON</span>
-            <span class="brand-sub">EU · CUSTOMS</span>
-          </a>
-          <div class="brand-status-cluster">
-            <div class="autosave-pill" role="status" title="15 European portals active">
-              <span class="autosave-dot"></span>
-              <span>15 Live</span>
-            </div>
-            <span id="quotaStatusPill" class="btn-lock-pill" style="display:none;background:rgba(180,83,9,0.12);color:#92400e;border-color:rgba(180,83,9,0.35);font-weight:700;cursor:default;" title="Remaining scrapes on active access code"></span>
-            <button type="button" id="btnLockWorkspace" class="btn-lock-pill" title="Lock workspace session">
-              Lock
-            </button>
-          </div>
+      <div class="topbar-actions">
+        <button type="button" class="nav-btn" id="openCustomCalcBtn">Customs Calc</button>
+        <button type="button" class="nav-btn" id="openRadarModalBtn">Radar</button>
+        <button type="button" class="nav-btn" id="openCompareModalBtn">Compare <span id="compareMatrixBadge">(Top 4)</span></button>
+        <button type="button" class="nav-btn ghost" onclick="exportCurrentCohortCsv()" title="Export results to CSV">CSV</button>
+        <span id="quotaStatusPill" class="btn-lock-pill" style="display:none;background:rgba(180,83,9,0.12);color:#92400e;border-color:rgba(180,83,9,0.35);font-weight:700;cursor:default;" title="Remaining scrapes on active access code"></span>
+        <button type="button" id="btnLockWorkspace" class="nav-btn ghost" title="Lock workspace session">Lock</button>
+      </div>
+    </header>
+
+    <main class="app-main is-idle" id="appMain">
+      <!-- SEARCH BAR + COLLAPSIBLE 1-ROW FILTERS -->
+      <section class="search-shell" id="searchShell">
+        <div class="idle-heading">
+          <h1>Search Europe’s Car Market + Greek Import Cost</h1>
+          <p>Live prices across 23 European portals with VIN/plate detection, RDW &amp; Car-Pass verification, US-import alerts, live ECB FX, and exact Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
         </div>
 
-        <!-- 3-Mode Segmented Switcher (Matches spitogatos argon & PII) -->
-        <div class="mode-switch-grid" role="tablist" style="padding-bottom:12px;border-bottom:1px solid var(--border);">
-          <button type="button" class="mode-pill active" id="modePillFeed" onclick="document.getElementById('calcModal')?.classList.remove('open');document.getElementById('radarModal')?.classList.remove('open');document.getElementById('compareModal')?.classList.remove('open');">
-            <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M2 4.75A.75.75 0 012.75 4h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 4.75zm0 10.5a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5h-7.5a.75.75 0 01-.75-.75zM2 10a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 10z" clip-rule="evenodd" /></svg>
-            <span>Inventory</span>
-          </button>
-          <button type="button" class="mode-pill" id="modePillRadar" onclick="document.getElementById('openRadarModalBtn')?.click();">
-            <svg viewBox="0 0 20 20" fill="currentColor"><path d="M11.983 1.907a.75.75 0 00-1.292-.657l-8.5 9.5A.75.75 0 002.75 12h6.572l-1.305 6.093a.75.75 0 001.292.657l8.5-9.5A.75.75 0 0017.25 8h-6.572l1.305-6.093z" /></svg>
-            <span>Arbitrage</span>
-          </button>
-          <button type="button" class="mode-pill" id="modePillCalc" onclick="document.getElementById('openCustomCalcBtn')?.click();">
-            <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z" clip-rule="evenodd" /></svg>
-            <span>Tax Ledger</span>
-          </button>
-        </div>
-
-        <form id="searchForm" class="filter-strip">
-          <div class="control-group">
-            <label class="control-label" for="qInput">
-              <span>Vehicle make &amp; model</span>
-              <span class="control-hint">EU + GR</span>
-            </label>
-            <input id="qInput" type="text" value="bmw i8" placeholder="e.g. bmw i8, porsche 911..." required />
-          </div>
-
-          <div class="mobile-search-action-row">
-            <button id="searchBtn" type="submit" class="btn-submit">Search 15 Portals</button>
-            <button type="button" class="btn-mobile-filters" id="mobileFiltersToggleBtn" onclick="const el=document.getElementById('mobileCollapsibleFilters');el.classList.toggle('open');this.classList.toggle('active');this.querySelector('span').textContent=el.classList.contains('open')?'Hide Filters ▴':'Filters & Sort ▾';">
-              <span>Filters &amp; Sort ▾</span>
+        <form id="searchForm">
+          <div class="search-bar-row">
+            <input
+              id="qInput"
+              type="text"
+              value=""
+              placeholder="Make, model, trim, bike or van (e.g. vw golf gti, bmw r 1250 gs)"
+              autocomplete="off"
+              required
+            />
+            <button type="button" id="filtersToggleBtn" class="btn-filters-toggle" aria-expanded="false">
+              <span>Filters</span>
+              <span id="filterCountDot" class="filter-count-dot">0</span>
             </button>
+            <button type="button" id="stopSearchBtn" class="btn-stop-scan">Stop</button>
+            <button id="searchBtn" type="submit" class="btn-search-primary">Search</button>
           </div>
 
-          <div class="mobile-collapsible-filters" id="mobileCollapsibleFilters">
-            <div class="control-group">
-              <label class="control-label" for="sourceSelect">
-                <span>Marketplace source</span>
-                <span class="control-hint">15 portals</span>
-              </label>
-              <select id="sourceSelect">
-                <option value="all">All 15 European Portals</option>
-                <option value="car.gr">GR — car.gr (Domestic Benchmark)</option>
-                <option value="mobile.de">DE — mobile.de (Germany)</option>
-                <option value="autoscout24.com">EU — AutoScout24.com</option>
-                <option value="theparking.eu">EU — TheParking.eu (27-Country)</option>
-                <option value="autouncle.de">EU — AutoUncle.de (Valuation)</option>
-                <option value="willhaben.at">AT — willhaben.at (Austria)</option>
-                <option value="subito.it">IT — subito.it (Italy)</option>
-                <option value="sauto.cz">CZ — sauto.cz (Czechia)</option>
-                <option value="otomoto.pl">PL — otomoto.pl (Poland)</option>
-                <option value="autovit.ro">RO — autovit.ro (Romania)</option>
-                <option value="standvirtual.com">PT — standvirtual.com (Portugal)</option>
-                <option value="marktplaats.nl">NL — marktplaats.nl (Netherlands)</option>
-                <option value="2dehands.be">BE — 2dehands.be (Belgium)</option>
-                <option value="autobazar.eu">SK — autobazar.eu (Slovakia)</option>
-                <option value="coches.com">ES — coches.com (Spain)</option>
-              </select>
-            </div>
-
-            <div class="field-row-2">
+          <div class="filters-drawer" id="filtersDrawer">
+            <div class="filters-grid">
               <div class="control-group">
-                <label class="control-label" for="minYearInput">Min year</label>
-                <input id="minYearInput" type="number" placeholder="2015" min="1990" max="2026" />
-              </div>
-              <div class="control-group">
-                <label class="control-label" for="maxPriceInput">Max price (€)</label>
-                <input id="maxPriceInput" type="number" placeholder="No limit" step="1000" />
-              </div>
-            </div>
-
-            <div class="field-row-2">
-              <div class="control-group">
-                <label class="control-label" for="maxKmInput">Max km</label>
-                <input id="maxKmInput" type="number" placeholder="No limit" step="5000" />
-              </div>
-              <div class="control-group">
-                <label class="control-label" for="buyerTaxModeSelect">Buyer tax</label>
-                <select id="buyerTaxModeSelect" title="Private (Brutto) vs VIES Company (Netto B2B)">
-                  <option value="private">Private</option>
-                  <option value="b2b_netto">VIES B2B</option>
+                <label for="sourceSelect">Portal</label>
+                <select id="sourceSelect">
+                  <option value="all">All 23 Portals</option>
+                  <option value="car.gr">GR — car.gr (Live)</option>
+                  <option value="autoscout24.com">EU — AutoScout24</option>
+                  <option value="mobile.de">DE — mobile.de</option>
+                  <option value="theparking.eu">EU — TheParking</option>
+                  <option value="autouncle.de">DE — AutoUncle</option>
+                  <option value="olx.pl">PL — olx.pl (Structured VINs)</option>
+                  <option value="aaaauto.cz">CZ — aaaauto.cz (100% VINs)</option>
+                  <option value="aaaauto.sk">SK — aaaauto.sk (100% VINs)</option>
+                  <option value="aaaauto.pl">PL — aaaauto.pl (100% VINs)</option>
+                  <option value="auto.bazos.sk">SK — auto.bazos.sk (VINs)</option>
+                  <option value="auto.bazos.cz">CZ — auto.bazos.cz (VINs)</option>
+                  <option value="sauto.cz">CZ — sauto.cz (VINs)</option>
+                  <option value="autobazar.eu">SK — autobazar.eu (VINs)</option>
+                  <option value="motogratka.pl">PL — motogratka.pl (VINs)</option>
+                  <option value="autotrack.nl">NL — autotrack.nl (RDW Plates)</option>
+                  <option value="marktplaats.nl">NL — marktplaats.nl (RDW)</option>
+                  <option value="2dehands.be">BE — 2dehands.be (Car-Pass)</option>
+                  <option value="otomoto.pl">PL — otomoto.pl</option>
+                  <option value="autovit.ro">RO — autovit.ro</option>
+                  <option value="standvirtual.com">PT — standvirtual.com</option>
+                  <option value="willhaben.at">AT — willhaben.at</option>
+                  <option value="subito.it">IT — subito.it</option>
+                  <option value="coches.com">ES — coches.com</option>
                 </select>
               </div>
-            </div>
-
-            <div class="control-group">
-              <label class="control-label" for="sortSelect">
-                <span>Sort order</span>
-                <span class="control-hint">Default: Price</span>
-              </label>
-              <select id="sortSelect">
-                <option value="price_asc" selected>Listing Price: Low to High</option>
-                <option value="landed_asc">Greek Landed Cost: Low to High</option>
-                <option value="price_desc">Listing Price: High to Low</option>
-                <option value="km_asc">Mileage: Low to High</option>
-                <option value="year_desc">Registration: Newest First</option>
-              </select>
+              <div class="control-group">
+                <label for="minYearInput">Min Year</label>
+                <input id="minYearInput" type="number" placeholder="Any" min="1980" max="2027" />
+              </div>
+              <div class="control-group">
+                <label for="maxPriceInput">Max Price (€)</label>
+                <input id="maxPriceInput" type="number" placeholder="Any" step="1000" />
+              </div>
+              <div class="control-group">
+                <label for="maxKmInput">Max Km</label>
+                <input id="maxKmInput" type="number" placeholder="Any" step="5000" />
+              </div>
+              <div class="control-group">
+                <label for="sortSelect">Sort</label>
+                <select id="sortSelect">
+                  <option value="price_asc" selected>Price: Low → High</option>
+                  <option value="landed_asc">Landed GR: Low → High</option>
+                  <option value="price_desc">Price: High → Low</option>
+                  <option value="km_asc">Mileage: Low → High</option>
+                  <option value="year_desc">Year: Newest</option>
+                </select>
+              </div>
+              <div class="control-group">
+                <label for="buyerTaxModeSelect">Buyer Tax</label>
+                <select id="buyerTaxModeSelect" title="Private (Brutto) vs VIES Company (Netto B2B)">
+                  <option value="private">Private</option>
+                  <option value="b2b_netto">VIES B2B Netto</option>
+                </select>
+              </div>
+              <button type="button" id="resetFiltersBtn" class="nav-btn" style="height:32px;">Reset</button>
             </div>
           </div>
         </form>
 
-        <div class="sidebar-section">
-          <div class="sidebar-kicker">
-            <span>Quick Models</span>
-            <span>1-Click</span>
-          </div>
-          <div class="chip-grid">
-            <button type="button" class="preset-btn" data-q="bmw i8" data-y="" data-p="">BMW i8</button>
-            <button type="button" class="preset-btn" data-q="lamborghini huracan" data-y="" data-p="">Huracán V10</button>
-            <button type="button" class="preset-btn" data-q="porsche 911" data-y="2018" data-p="">Porsche 911</button>
-            <button type="button" class="preset-btn" data-q="audi a3 40 tfsi e" data-y="2021" data-p="">Audi A3 PHEV</button>
-            <button type="button" class="preset-btn" data-q="audi r8" data-y="" data-p="">Audi R8 V10</button>
-            <button type="button" class="preset-btn" data-q="mercedes amg gt" data-y="" data-p="">AMG GT</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="sidebar-bottom">
-        <div class="sidebar-kicker" style="margin-bottom:2px;">
-          <span>Valuation Tools</span>
-          <span>ν. 5222/2025</span>
-        </div>
-        <div class="sidebar-tool-grid">
-          <button type="button" class="btn-desk" id="openCustomCalcBtn">Customs Calc</button>
-          <button type="button" class="btn-desk" id="openCompareModalBtn">Compare <span id="compareMatrixBadge">(Top 4)</span></button>
-          <button type="button" class="btn-desk" id="openRadarModalBtn">Arbitrage Radar</button>
-          <button type="button" class="btn-desk" onclick="exportCurrentCohortCsv()">Export CSV</button>
-        </div>
-      </div>
-    </aside>
-
-    <!-- RIGHT WORKSPACE: BORDERLESS MERCURY STAGE -->
-    <main class="stage-column">
-      <div class="stage-top-bar">
-        <div class="stage-title-cluster">
-          <h1 class="stage-title">European Inventory &amp; Greek Import Cost</h1>
-          <span class="stage-sub">Exact costs locked for VIN-verified vehicles · Statutory range for unverified ads</span>
-        </div>
-        <div class="quick-filter-row">
-          <button type="button" class="portal-pill" id="qfVinOnly" onclick="toggleQuickFilter('vinOnly')">
-            <span>✓ Exact VIN / Plate</span>
-            <span class="portal-count" id="qfVinCount">0</span>
-          </button>
-          <button type="button" class="portal-pill" id="qfVatOnly" onclick="toggleQuickFilter('vatOnly')">
-            <span>VAT Deductible</span>
-            <span class="portal-count" id="qfVatCount">0</span>
-          </button>
-          <button type="button" class="portal-pill" id="qfBodyConfirmed" onclick="toggleQuickFilter('bodyConfirmedOnly')" style="display:none;" title="Hide ads that do not state the body style you searched for">
-            <span id="qfBodyConfirmedLabel">Confirmed body style</span>
-            <span class="portal-count" id="qfBodyConfirmedCount">0</span>
-          </button>
-          <button type="button" class="portal-pill" id="qfShortlistOnly" onclick="toggleQuickFilter('shortlistOnly')">
-            <span>Saved</span>
-            <span class="portal-count" id="qfShortlistCount">0</span>
-          </button>
-        </div>
-      </div>
-
-      <section class="ledger-bar">
-        <div class="ledger-cell">
-          <span class="ledger-kicker">Matched Inventory</span>
-          <div class="ledger-figure" id="statCount">—</div>
-          <div class="ledger-meta">Speed: <span id="statLatency">—</span> across 15 portals</div>
-        </div>
-        <div class="ledger-cell">
-          <span class="ledger-kicker">Lowest EU Asking Price</span>
-          <div class="ledger-figure" id="statMinPrice">—</div>
-          <div class="ledger-meta" id="statMedPrice">EU Median: —</div>
-        </div>
-        <div class="ledger-cell">
-          <span class="ledger-kicker">Lowest Landed in Greece</span>
-          <div class="ledger-figure" id="statMinLanded" style="color:var(--success);">—</div>
-          <div class="ledger-meta" id="statBestSub">Includes Customs + Transit</div>
-        </div>
-        <div class="ledger-cell">
-          <span class="ledger-kicker">VIN / Plate Verified</span>
-          <div class="ledger-figure" id="statDomesticGr" style="color:var(--accent);">—</div>
-          <div class="ledger-meta" id="statBestPick">Single-Point Customs Locked</div>
+        <div class="idle-presets" aria-label="Example searches">
+          <button type="button" class="idle-preset-chip preset-btn" data-q="vw golf gti" data-y="" data-p="">VW Golf GTI</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="mercedes c200" data-y="" data-p="">Mercedes C200</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="toyota yaris hybrid" data-y="" data-p="">Toyota Yaris Hybrid</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="porsche 911 gt3" data-y="" data-p="">Porsche 911 GT3</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="bmw i8" data-y="" data-p="">BMW i8</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="bmw r 1250 gs" data-y="" data-p="">BMW R 1250 GS</button>
+          <button type="button" class="idle-preset-chip preset-btn" data-q="mercedes sprinter" data-y="" data-p="">Mercedes Sprinter</button>
         </div>
       </section>
 
-      <div class="stream-banner" id="streamProgressBanner">
-        <div class="stream-banner-top">
-          <span id="streamStatusText">Scanning 15 European portals in parallel…</span>
-          <span id="streamVinCounter" style="color:var(--success);font-weight:500;">0 VINs · 0 Plates</span>
+      <!-- ACTIVE RESULTS WORKSPACE (Hidden until first search) -->
+      <div class="results-workspace" id="resultsWorkspace">
+        <section class="stats-strip" aria-label="Market summary">
+          <div class="stat-tile">
+            <span class="stat-kicker">Matched</span>
+            <div class="stat-value" id="statCount">—</div>
+            <div class="stat-sub">Speed: <span id="statLatency">—</span></div>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-kicker">Lowest EU</span>
+            <div class="stat-value" id="statMinPrice">—</div>
+            <div class="stat-sub" id="statMedPrice">Median: —</div>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-kicker">Lowest Landed GR</span>
+            <div class="stat-value" id="statMinLanded" style="color:var(--success);">—</div>
+            <div class="stat-sub" id="statBestSub">Includes Customs + Transit</div>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-kicker">Verified IDs</span>
+            <div class="stat-value" id="statDomesticGr" style="color:var(--accent);">—</div>
+            <div class="stat-sub" id="statBestPick">VIN / Plate / Car-Pass</div>
+          </div>
+        </section>
+
+        <div class="stream-banner" id="streamProgressBanner">
+          <div class="stream-banner-top">
+            <span id="streamStatusText">Ready</span>
+            <span id="streamVinCounter" style="color:var(--success);font-weight:500;">0 VINs · 0 Plates</span>
+          </div>
+          <div class="stream-track">
+            <div class="stream-fill" id="streamProgressFill"></div>
+          </div>
         </div>
-        <div class="stream-track">
-          <div class="stream-fill" id="streamProgressFill"></div>
+
+        <div class="search-notice" id="searchNotice" role="status"></div>
+
+        <div class="results-toolbar">
+          <div class="toolbar-row">
+            <div class="quick-toggles">
+              <button type="button" class="portal-pill" id="qfVinOnly" onclick="toggleQuickFilter('vinOnly')">
+                <span>VIN / Plate</span>
+                <span class="portal-count" id="qfVinCount">0</span>
+              </button>
+              <button type="button" class="portal-pill" id="qfHideCrashed" onclick="toggleQuickFilter('hideCrashed')">
+                <span>Hide Crashed</span>
+                <span class="portal-count" id="qfCrashedCount">0</span>
+              </button>
+              <button type="button" class="portal-pill" id="qfVatOnly" onclick="toggleQuickFilter('vatOnly')">
+                <span>VAT B2B</span>
+                <span class="portal-count" id="qfVatCount">0</span>
+              </button>
+              <button type="button" class="portal-pill" id="qfBodyConfirmed" onclick="toggleQuickFilter('bodyConfirmedOnly')" style="display:none;">
+                <span id="qfBodyConfirmedLabel">Confirmed body</span>
+                <span class="portal-count" id="qfBodyConfirmedCount">0</span>
+              </button>
+              <button type="button" class="portal-pill" id="qfShortlistOnly" onclick="toggleQuickFilter('shortlistOnly')">
+                <span>Saved</span>
+                <span class="portal-count" id="qfShortlistCount">0</span>
+              </button>
+            </div>
+          </div>
+          <nav class="portal-tape" id="marketPills" aria-label="Marketplace filter"></nav>
+        </div>
+
+        <section class="results-grid" id="resultsGrid"></section>
+
+        <div class="load-more-wrap" id="loadMoreWrap">
+          <button type="button" class="btn-load-more" id="loadMoreBtn">Show more</button>
         </div>
       </div>
-
-      <div class="search-notice" id="searchNotice" role="status"></div>
-
-      <nav class="portal-tape" id="marketPills" aria-label="Marketplace filter"></nav>
-      <section class="results-grid" id="resultsGrid"></section>
     </main>
   </div>
 
@@ -2897,10 +3512,10 @@
     <div class="dossier-modal" style="max-width:1280px;">
       <div class="dossier-header">
         <div>
-          <div class="section-heading" style="margin-bottom:2px;"><span>ARBITRAGE RADAR · 15 EUROPEAN PORTALS VS. CAR.GR</span></div>
+          <div class="section-heading" style="margin-bottom:2px;"><span>ARBITRAGE RADAR · 23 EUROPEAN PORTALS VS. CAR.GR</span></div>
           <h2 class="dossier-title">Multi-Model Pan-European Arbitrage Radar</h2>
           <p class="dossier-sub">
-            Scans target models across all 15 EU portals, benchmarks against live Greek domestic (car.gr) floor prices, and ranks the highest-margin Greek import deals.
+            Scans target models across all 23 EU portals, benchmarks against live Greek domestic (car.gr) floor prices, and ranks the highest-margin Greek import deals.
           </p>
         </div>
         <div class="dossier-header-actions">
@@ -2909,8 +3524,8 @@
       </div>
       <div class="dossier-body">
         <div class="radar-search-bar">
-          <input type="text" id="radarModelsInput" value="bmw i8, porsche 911, audi a3 40 tfsi e, ford mustang" placeholder="Comma-separated models to scan..." />
-          <button type="button" class="btn-submit" id="runRadarScanBtn" style="width:auto;padding:0 16px;">Scan Watchlist Across 15 EU Portals</button>
+          <input type="text" id="radarModelsInput" value="vw golf gti, porsche 911, audi a3 40 tfsi e, mercedes c200" placeholder="Comma-separated models to scan..." />
+          <button type="button" class="btn-submit" id="runRadarScanBtn" style="width:auto;padding:0 16px;">Scan Watchlist Across 23 EU Portals</button>
         </div>
         <div id="radarResultsContainer" style="font-size:12.5px;"></div>
       </div>
@@ -3061,7 +3676,7 @@
               </div>
               <div class="control-group span-2">
                 <label class="control-label">Vehicle Specification</label>
-                <input type="text" id="calcTitle" value="BMW i8 Coupe" />
+                <input type="text" id="calcTitle" value="" placeholder="e.g. Porsche 911 GT3, VW Golf GTI, BMW 320d" />
               </div>
               <div class="control-group">
                 <label class="control-label">Asking Price (€)</label>
@@ -3262,17 +3877,22 @@
     }
 
     let activeEventSource = null;
+    let activeSearchWatchdog = null;
+    let activeFallbackAbort = null;
+    let activeSearchSeq = 0;
+    let streamRenderTimer = null;
+    let visibleLimit = 60;
+    const listingsByKey = new Map();
     let pendingPortalsSet = new Set();
-    let quickFilters = { vinOnly: false, arbOnly: false, vatOnly: false, shortlistOnly: false, bodyConfirmedOnly: false };
+    let quickFilters = { vinOnly: false, hideCrashed: false, arbOnly: false, vatOnly: false, shortlistOnly: false, bodyConfirmedOnly: false };
     let savedShortlistMap = {};
     try {
       savedShortlistMap = JSON.parse(localStorage.getItem('argon_saved_shortlist_v1') || '{}');
     } catch {}
 
-    window.toggleSaveCar = function(encodedItem, ev) {
-      if (ev) ev.stopPropagation();
-      const item = JSON.parse(decodeURIComponent(encodedItem));
-      const key = item.url || `${item.marketplace}:${item.id}`;
+    function toggleSaveByItem(item) {
+      if (!item) return;
+      const key = listingKey(item);
       if (savedShortlistMap[key]) {
         delete savedShortlistMap[key];
       } else {
@@ -3282,6 +3902,13 @@
         localStorage.setItem('argon_saved_shortlist_v1', JSON.stringify(savedShortlistMap));
       } catch {}
       renderListings();
+    }
+
+    window.toggleSaveCar = function(encodedItem, ev) {
+      if (ev) ev.stopPropagation();
+      try {
+        toggleSaveByItem(JSON.parse(decodeURIComponent(encodedItem)));
+      } catch {}
     };
 
     window.copyTextToClipboard = function(txt, label) {
@@ -3289,14 +3916,16 @@
       const el = document.getElementById('streamStatusText');
       if (el) {
         const prev = el.textContent;
-        el.textContent = `📋 Copied ${label}: ${txt}`;
+        el.textContent = `Copied ${label}: ${txt}`;
         setTimeout(() => { el.textContent = prev; }, 2200);
       }
     };
 
     window.toggleQuickFilter = function(key) {
       quickFilters[key] = !quickFilters[key];
+      visibleLimit = 60;
       document.getElementById('qfVinOnly')?.classList.toggle('active', quickFilters.vinOnly);
+      document.getElementById('qfHideCrashed')?.classList.toggle('active', quickFilters.hideCrashed);
       document.getElementById('qfArbOnly')?.classList.toggle('active', quickFilters.arbOnly);
       document.getElementById('qfVatOnly')?.classList.toggle('active', quickFilters.vatOnly);
       document.getElementById('qfShortlistOnly')?.classList.toggle('active', quickFilters.shortlistOnly);
@@ -3501,24 +4130,35 @@
 
     function renderListings() {
       const pendingArr = Array.from(pendingPortalsSet);
+      const loadMoreWrap = document.getElementById('loadMoreWrap');
+      const loadMoreBtn = document.getElementById('loadMoreBtn');
       if (!currentData || !currentData.listings) {
         if (pendingArr.length > 0) {
           resultsGrid.innerHTML = buildSkeletonCardsHtml(6, pendingArr);
+        } else {
+          resultsGrid.innerHTML = '';
         }
+        loadMoreWrap?.classList.remove('visible');
         return;
       }
       let allListings = [...(currentData.listings || [])];
-      const vinVerifiedCount = allListings.filter(x => x.vin || x.licensePlate).length;
-      const arbPositiveCount = allListings.filter(x => typeof x.savingsVsGrFloorEur === 'number' && x.savingsVsGrFloorEur > 0).length;
+      listingsByKey.clear();
+      for (const it of allListings) listingsByKey.set(listingKey(it), it);
+      for (const [k, it] of Object.entries(savedShortlistMap)) {
+        if (!listingsByKey.has(k)) listingsByKey.set(k, it);
+      }
+
+      const vinVerifiedCount = allListings.filter(x => x.vin || x.licensePlate || x.carPassVerified).length;
+      const crashedCount = allListings.filter(x => x.crashed || x.damaged).length;
       const vatDedCount = allListings.filter(x => x.vatDeductible).length;
       const shortlistArr = Object.values(savedShortlistMap);
 
       const qfVinEl = document.getElementById('qfVinCount');
-      const qfArbEl = document.getElementById('qfArbCount');
+      const qfCrashEl = document.getElementById('qfCrashedCount');
       const qfVatEl = document.getElementById('qfVatCount');
       const qfShortEl = document.getElementById('qfShortlistCount');
       if (qfVinEl) qfVinEl.textContent = vinVerifiedCount;
-      if (qfArbEl) qfArbEl.textContent = arbPositiveCount;
+      if (qfCrashEl) qfCrashEl.textContent = crashedCount;
       if (qfVatEl) qfVatEl.textContent = vatDedCount;
       if (qfShortEl) qfShortEl.textContent = shortlistArr.length;
       const cmpBadge = document.getElementById('compareMatrixBadge');
@@ -3532,7 +4172,7 @@
       const qfBodyBtn = document.getElementById('qfBodyConfirmed');
       if (qfBodyBtn) {
         qfBodyBtn.style.display = bodyReq ? '' : 'none';
-        document.getElementById('qfBodyConfirmedLabel').textContent = `Confirmed ${bodyLabel} only`;
+        document.getElementById('qfBodyConfirmedLabel').textContent = `Confirmed ${bodyLabel}`;
         document.getElementById('qfBodyConfirmedCount').textContent = bodyConfirmedCount;
       }
       if (!bodyReq && quickFilters.bodyConfirmedOnly) {
@@ -3546,9 +4186,9 @@
         if (bodyReq) {
           lines.push(
             bodyConfirmedCount > 0
-              ? `${bodyConfirmedCount} ad(s) state they are a ${bodyLabel} and are listed first.` +
-                (bodyUnconfirmedCount ? ` ${bodyUnconfirmedCount} more do not state a body style at all: they could be the ${bodyLabel} or the closed car, so check the photos.` : '')
-              : `No ad explicitly says "${bodyLabel}". The ${bodyUnconfirmedCount} result(s) below do not state a body style, so they could be either: check the photos.`
+              ? `${bodyConfirmedCount} ad(s) confirm ${bodyLabel} (shown first).` +
+                (bodyUnconfirmedCount ? ` ${bodyUnconfirmedCount} more don't specify body style — verify photos.` : '')
+              : `No ad explicitly states "${bodyLabel}". Showing ${bodyUnconfirmedCount} unstated listing(s).`
           );
         }
         const gb = currentData.stats?.grBenchmark;
@@ -3566,13 +4206,10 @@
         list = list.filter(x => x.marketplace === activeMarketFilter);
       }
       if (quickFilters.vinOnly) {
-        list = list.filter(x => x.vin || x.licensePlate);
+        list = list.filter(x => x.vin || x.licensePlate || x.carPassVerified);
       }
-      if (quickFilters.arbOnly) {
-        list = list.filter(x => {
-          const sav = isB2bMode ? (x.b2bSavingsVsGrFloorEur ?? x.savingsVsGrFloorEur) : x.savingsVsGrFloorEur;
-          return typeof sav === 'number' && sav > 0;
-        });
+      if (quickFilters.hideCrashed) {
+        list = list.filter(x => !x.crashed && !x.damaged && !x.greekImport?.isSalvageOrDamaged);
       }
       if (quickFilters.vatOnly) {
         list = list.filter(x => x.vatDeductible);
@@ -3582,13 +4219,7 @@
       }
 
       const sortBy = sortSelect.value || 'price_asc';
-      if (sortBy === 'arb_desc') {
-        list.sort((a, b) => {
-          const sa = isB2bMode ? (a.b2bSavingsVsGrFloorEur ?? a.savingsVsGrFloorEur ?? -9999999) : (a.savingsVsGrFloorEur ?? -9999999);
-          const sb = isB2bMode ? (b.b2bSavingsVsGrFloorEur ?? b.savingsVsGrFloorEur ?? -9999999) : (b.savingsVsGrFloorEur ?? -9999999);
-          return sb - sa;
-        });
-      } else if (sortBy === 'landed_asc') {
+      if (sortBy === 'landed_asc') {
         list.sort((a, b) => {
           const la = isB2bMode ? (a.b2bNettoCashLandedEur ?? a.landedGreeceEur ?? 9999999) : (a.landedGreeceEur ?? 9999999);
           const lb = isB2bMode ? (b.b2bNettoCashLandedEur ?? b.landedGreeceEur ?? 9999999) : (b.landedGreeceEur ?? 9999999);
@@ -3601,124 +4232,120 @@
       } else if (sortBy === 'year_desc') {
         list.sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
       } else {
-        // Default: Listing Price Low to High (price_asc)
         list.sort((a, b) => (a.priceEur ?? 9999999) - (b.priceEur ?? 9999999));
       }
-      // Body-style search: ads that confirm the style stay on top; the chosen sort still orders each group.
       if (bodyReq) {
         const confirmedRank = (x) => (x.bodyStyleMatch === 'confirmed' ? 0 : 1);
         list = list.map((x, i) => ({ x, i })).sort((a, b) => confirmedRank(a.x) - confirmedRank(b.x) || a.i - b.i).map(e => e.x);
       }
 
-      let newCardIdx = 0;
-      const cardsHtml = list.map((item, idx) => {
-        const cardKey = item.url || `${item.marketplace}:${item.id || idx}`;
-        const isNewCard = !renderedCardKeysSet.has(cardKey);
-        if (isNewCard) renderedCardKeysSet.add(cardKey);
-        const staggerDelay = isNewCard ? Math.min(newCardIdx++ * 22, 180) : 0;
+      const visibleList = list.slice(0, visibleLimit);
+      const remaining = Math.max(0, list.length - visibleList.length);
 
+      if (visibleList.length === 0 && pendingArr.length === 0) {
+        resultsGrid.innerHTML = `
+          <div style="grid-column:1/-1;background:#FFFFFF;border:1px solid var(--border);border-radius:var(--radius-md);padding:36px 20px;text-align:center;color:var(--fg-secondary);">
+            <div style="font-size:15px;font-weight:600;color:var(--fg);margin-bottom:4px;">No listings match the current filters</div>
+            <div style="font-size:12.5px;">Try clearing a filter or searching a broader model name.</div>
+          </div>
+        `;
+        loadMoreWrap?.classList.remove('visible');
+        return;
+      }
+
+      const cardsHtml = visibleList.map((item, idx) => {
+        const cardKey = listingKey(item);
+        const safeKey = escHtml(cardKey);
         const gi = item.greekImport || {};
         const isGr = Boolean(gi.isDomesticGreek);
+        const isCrashed = Boolean(item.crashed || item.damaged || (!isGr && gi.isSalvageOrDamaged));
         const isExact = Boolean(gi.isExactValuation || item.vin || item.licensePlate);
         const showNetto = isB2bMode && item.vatDeductible && !isGr;
         const displayEuPrice = showNetto ? (item.nettoPurchaseEur ?? item.priceEur) : item.priceEur;
         const euPriceStr = fmtEur(displayEuPrice);
-        const itemJson = encodeURIComponent(JSON.stringify(item));
 
         const exactRegTaxEur = gi.registrationTaxEur ?? gi.regTaxRange?.mid ?? 0;
         const exactLandedEur = showNetto
           ? (item.b2bNettoCashLandedEur ?? item.landedGreeceEur)
           : (item.landedGreeceEur ?? gi.totalLandedGreeceEur ?? item.priceEur);
-        const fixedTransitAndFees = (gi.shippingEur || 0) + (gi.adminFeesEur || 0) + (gi.roadTaxEur || 0);
-
-        const activeSavingsVsGr = showNetto
-          ? (item.b2bSavingsVsGrFloorEur ?? item.savingsVsGrFloorEur)
-          : item.savingsVsGrFloorEur;
 
         const specParts = [
           item.registrationFullDate || item.registration || item.year || null,
           item.mileageKm != null ? `${item.mileageKm.toLocaleString('en-US')} km` : null,
-          item.powerHp ? `${item.powerHp} hp` : (gi.cc ? `${gi.cc} cc` : null),
-          gi.co2 != null ? `${gi.co2}g CO₂` : (item.fuelType || gi.fuel || null),
+          item.cc ? `${item.cc} cc` : (item.powerHp ? `${item.powerHp} hp` : null),
+          gi.co2 != null ? `${gi.co2}g CO₂` : null,
+          item.location || item.country || null,
         ].filter(Boolean);
 
-        const isSaved = Boolean(savedShortlistMap[item.url || (item.marketplace + ':' + item.id)]);
-        const cardTags = [];
-        if (bodyReq && item.bodyStyleMatch === 'confirmed') {
-          cardTags.push(`<span class="inst-tag ok" title="The ad itself states this body style">${escHtml(bodyLabel.toUpperCase())} ✓</span>`);
-        } else if (bodyReq && item.bodyStyleMatch === 'unconfirmed') {
-          cardTags.push(`<span class="inst-tag" style="background:rgba(180,83,9,0.12);color:#92400e;border-color:rgba(180,83,9,0.35);" title="This ad does not say whether it is a ${escHtml(bodyLabel)}. Priced as the base model; check the photos.">BODY STYLE NOT STATED</span>`);
-        }
+        const isSaved = Boolean(savedShortlistMap[cardKey]);
+
+        // High-signal concise tags (max 3–4 per card — zero clutter)
+        const tags = [];
         if (item.vin) {
-          cardTags.push(`<span class="inst-tag ok" style="cursor:pointer;" title="${item.vinManual ? 'VIN you entered by hand. ' : ''}Click to copy VIN" onclick="copyTextToClipboard('${item.vin}', 'VIN')">VIN ${item.vin}${item.vinManual ? ' (manual)' : ''}</span>`);
+          tags.push(`<span class="inst-tag ok" data-action="copy" data-copy-val="${escHtml(item.vin)}" data-copy-label="VIN" style="cursor:pointer;" title="Click to copy VIN">VIN ${escHtml(item.vin)}</span>`);
         } else if (item.licensePlate) {
-          cardTags.push(`<span class="inst-tag ok" style="cursor:pointer;" title="Click to copy Plate" onclick="copyTextToClipboard('${item.licensePlate}', 'Plate')">PLATE ${item.licensePlate}</span>`);
-        }
-        if (!item.vin && !isGr) {
-          const vinHidden = Boolean(item.vinHiddenByPortal);
-          cardTags.push(
-            `<span class="inst-tag" data-key="${escHtml(listingKey(item))}" style="cursor:pointer;${vinHidden ? 'background:rgba(180,83,9,0.12);color:#92400e;border-color:rgba(180,83,9,0.35);' : ''}" ` +
-            `title="${vinHidden ? 'This portal now reveals the VIN only after a captcha. Open the ad, reveal it yourself, then click here to paste it.' : 'Paste a VIN you read from the ad or the seller to lock the exact customs figure.'}" ` +
-            `onclick="promptAddVin(this, event)">${vinHidden ? 'VIN HIDDEN · OPEN AD, ADD VIN' : '+ ADD VIN'}</span>`
+          tags.push(`<span class="inst-tag ok" data-action="copy" data-copy-val="${escHtml(item.licensePlate)}" data-copy-label="Plate" style="cursor:pointer;" title="Click to copy plate">PLATE ${escHtml(item.licensePlate)}</span>`);
+        } else if (!isGr) {
+          const hid = Boolean(item.vinHiddenByPortal);
+          tags.push(
+            `<span class="inst-tag" data-action="add-vin" data-key="${safeKey}" style="cursor:pointer;${hid ? 'background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border);' : ''}" title="${hid ? 'Portal hides VIN behind CAPTCHA — open ad, reveal, then paste here' : 'Paste VIN to lock exact Greek customs'}">${hid ? 'VIN Hidden · +Add' : '+ Add VIN'}</span>`
           );
         }
+
+        if (isCrashed) {
+          tags.push(`<span class="inst-tag" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-border);font-weight:600;" title="Damage/accident disclosed in listing; excluded from clean floor">CRASHED</span>`);
+        } else if (item.carPassVerified) {
+          const cpCount = item.carPass?.odometerReadingsCount || 0;
+          tags.push(`<span class="inst-tag ok" title="Official Belgian Car-Pass VHR verified">CAR-PASS${cpCount ? ` · ${cpCount} KM` : ''}</span>`);
+        } else if (item.vatDeductible && !isGr) {
+          tags.push(`<span class="inst-tag indigo">B2B -${item.foreignVatRatePct || 19}% VAT</span>`);
+        } else if (isGr && !item.isSnapshot) {
+          tags.push(`<span class="inst-tag">GR LIVE</span>`);
+        }
+
+        if (item.usImportWarning && !isGr) {
+          tags.push(`<span class="inst-tag" style="background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border);font-weight:700;" title="Origin declared as ${escHtml(item.originCountryLabel || 'USA')} — verify EU homologation, lights, Carfax salvage history &amp; duty paid before importing to Greece">US IMPORT</span>`);
+        }
+        if (item.alsoSeenOn?.length) {
+          tags.push(`<span class="inst-tag" title="Also listed on: ${escHtml(item.alsoSeenOn.join(', '))}">+${item.alsoSeenOn.length} portal${item.alsoSeenOn.length > 1 ? 's' : ''}</span>`);
+        }
         if (item.isSnapshot) {
-          cardTags.push(`<span class="inst-tag" style="background:rgba(100,116,139,0.12);color:#475569;border-color:rgba(100,116,139,0.35);" title="Saved car.gr snapshot, not a live listing: the ad may be sold or repriced.">SNAPSHOT ${escHtml(item.snapshotAsOf || '')}</span>`);
-        }
-        if (item.vatDeductible && !isGr) {
-          cardTags.push(`<span class="inst-tag indigo">NETTO B2B (-${item.foreignVatRatePct || 19}% VAT)</span>`);
-        }
-        if (!isGr && gi.exemptionShare >= 0.75) {
-          cardTags.push(`<span class="inst-tag ok">PHEV -75% TAX</span>`);
-        }
-        if (!isGr && gi.hasVerifiedLtpf && gi.baseListPriceEur > 0) {
-          cardTags.push(`<span class="inst-tag ok" title="Verified Greek Importer / OEM ΛΤΠΦ: €${gi.baseListPriceEur.toLocaleString()}">ΛΤΠΦ €${(gi.baseListPriceEur / 1000).toFixed(1)}k GR</span>`);
-        }
-        if (!isGr && gi.isSalvageOrDamaged) {
-          cardTags.push(`<span class="inst-tag" style="background:rgba(185,28,28,0.12);color:#991b1b;border-color:rgba(185,28,28,0.35);" title="Α.1203/2019 Art. 4: 0% customs discount for crash/engine damage — taxed on 100% undamaged ΛΤΠΦ">⚠️ SALVAGE / 0% TAX DISC</span>`);
-        }
-        if (!isGr && Array.isArray(gi.statutoryCliffs?.alerts) && gi.statutoryCliffs.alerts.length > 0) {
-          cardTags.push(`<span class="inst-tag" style="background:rgba(180,83,9,0.12);color:#92400e;border-color:rgba(180,83,9,0.35);" title="${(gi.statutoryCliffs.alerts[0]?.title || '').replace(/"/g, '&quot;')}">🛡️ CLIFF ALERT</span>`);
+          tags.push(`<span class="inst-tag" title="Cached car.gr snapshot from ${escHtml(item.snapshotAsOf || '')}">SNAPSHOT</span>`);
         }
         if (!isGr && gi.registrationBanned) {
-          cardTags.push(`<span class="inst-tag" style="background:#FEE2E2;color:#991B1B;border-color:#991B1B;" title="ν. 4710/2020 Art. 5: Euro 1–3 (<2005) registration prohibited in Greece">⛔ EURO 1-3 BAN</span>`);
+          tags.push(`<span class="inst-tag" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-border);">EURO 1-3 BAN</span>`);
         }
-        if (isGr) {
-          cardTags.push(`<span class="inst-tag">GR DOMESTIC</span>`);
-        }
+
+        const topRightBadge = isCrashed
+          ? `<span class="tag-score" style="background:var(--danger);color:#fff;">CRASHED</span>`
+          : (item.vin || item.licensePlate)
+            ? `<span class="tag-score" style="background:var(--success);color:#fff;">EXACT</span>`
+            : `<span class="tag-score">EST.</span>`;
 
         return `
-          <article class="vehicle-card ${isNewCard ? 'card-enter' : ''}" style="--stagger-delay:${staggerDelay}ms;">
-            <div class="media-frame">
+          <article class="vehicle-card ${isCrashed ? 'is-crashed' : ''}" data-key="${safeKey}">
+            <div class="media-frame" data-action="open-dossier" data-key="${safeKey}" style="cursor:pointer;">
               ${item.thumbnail
-                ? `<img src="${item.thumbnail}" alt="${(item.title || '').replace(/"/g, '&quot;')}" loading="lazy" referrerpolicy="no-referrer" onload="this.classList.add('img-loaded')" onerror="this.parentElement.innerHTML='<div class=\\'media-placeholder\\'>No Image · ${item.marketplace}</div>'" />`
-                : `<div class="media-placeholder">No Image · ${item.marketplace}</div>`
+                ? `<img src="${escHtml(item.thumbnail)}" alt="${escHtml(item.title || '')}" loading="lazy" referrerpolicy="no-referrer" onload="this.classList.add('img-loaded')" onerror="this.parentElement.innerHTML='<div class=\\'media-placeholder\\'>No Image · ${escHtml(item.marketplace)}</div>'" />`
+                : `<div class="media-placeholder">No Image · ${escHtml(item.marketplace)}</div>`
               }
-              <span class="tag-origin">${item.country || 'EU'} · ${item.marketplace}</span>
-              ${(item.vin || item.licensePlate)
-                ? `<span class="tag-score" style="background:var(--success);color:#fff;">EXACT ${item.vin ? 'VIN' : 'PLATE'}</span>`
-                : `<span class="tag-score">BRACKET</span>`
-              }
+              <span class="tag-origin">${escHtml(item.country || 'EU')} · ${escHtml(item.marketplace)}</span>
+              ${topRightBadge}
             </div>
 
-            <div class="card-content">
-              <!-- Zone 1: Clean Title + Spec & Location Summary -->
-              <div class="card-header-row" style="flex-direction:row;justify-content:space-between;align-items:flex-start;gap:8px;">
-                <div style="min-width:0;flex:1;">
-                  <h3 class="vehicle-title" title="${(item.title || '').replace(/"/g, '&quot;')}">${item.title}</h3>
-                  <div class="vehicle-spec-line">${[...specParts, item.location || item.country].filter(Boolean).join('  ·  ')}</div>
-                </div>
-                <span class="grade-badge ${isExact ? 'grade-a' : ''}">${isExact ? 'EXACT' : 'RANGE'}</span>
+            <div class="card-body">
+              <div style="display:flex;flex-direction:column;gap:3px;">
+                <h3 class="card-title-clean" title="${escHtml(item.title || '')}">${escHtml(item.title || 'Vehicle')}</h3>
+                <div class="card-meta-line">${escHtml(specParts.join(' · '))}</div>
               </div>
 
-              <!-- Zone 2: 3-Column Tabular Metrics Strip (Uncropped Full Prices) -->
-              <div class="prop-metrics-grid" onclick="openDeepResearchForItem('${itemJson}')" style="cursor:pointer;">
+              <div class="prop-metrics-grid" data-action="open-dossier" data-key="${safeKey}" style="cursor:pointer;">
                 <div class="pm-cell">
-                  <div class="pm-label">${isGr ? 'GR ASKING' : showNetto ? 'NETTO B2B' : 'EU ASKING'}</div>
+                  <div class="pm-label">${isGr ? 'GR PRICE' : showNetto ? 'NETTO B2B' : 'EU PRICE'}</div>
                   <div class="pm-val"><span class="nowrap-num">${euPriceStr}</span></div>
                 </div>
                 <div class="pm-cell">
-                  <div class="pm-label">GR CUSTOMS</div>
+                  <div class="pm-label">CUSTOMS</div>
                   <div class="pm-val">${isGr ? '<span class="nowrap-num">€0</span>' : isExact ? `<span class="nowrap-num">+${fmtEur(exactRegTaxEur)}</span>` : fmtRangeHtml(gi.regTaxRange)}</div>
                 </div>
                 <div class="pm-cell">
@@ -3727,20 +4354,12 @@
                 </div>
               </div>
 
-              <!-- Zone 3: Institutional Micro-Tags (Matches spitogatos argon .tag-row / .inst-tag) -->
-              ${cardTags.length ? `<div class="tag-row" style="margin-top:auto;">${cardTags.join('')}</div>` : ''}
+              ${tags.length ? `<div class="tag-row">${tags.join('')}</div>` : ''}
 
-              <!-- Zone 4: Single Clean Action Row (Matches PII .btn-primary) -->
-              <div class="card-footer">
-                <div class="card-actions">
-                  <button type="button" class="btn-research-main" onclick="openDeepResearchForItem('${itemJson}')">
-                    Open Dossier &amp; Forensics
-                  </button>
-                  <a class="btn-source-link" href="${item.url}" target="_blank" rel="noopener">Ad ↗</a>
-                  <button type="button" class="btn-source-link" style="padding:0 9px;background:${isSaved ? 'var(--accent-soft)' : '#FFFFFF'};color:${isSaved ? 'var(--accent)' : 'var(--fg-secondary)'};border-color:${isSaved ? 'var(--accent-border)' : 'var(--border-input)'};" onclick="toggleSaveCar('${itemJson}', event)" title="Save to Compare Shortlist">
-                    ${isSaved ? 'Saved' : 'Save'}
-                  </button>
-                </div>
+              <div class="card-actions-clean">
+                <button type="button" class="btn-card-primary" data-action="open-dossier" data-key="${safeKey}">Dossier &amp; Tax</button>
+                <a class="btn-card-ghost" href="${escHtml(item.url || '#')}" target="_blank" rel="noopener">Ad ↗</a>
+                <button type="button" class="btn-card-ghost ${isSaved ? 'saved' : ''}" data-action="toggle-save" data-key="${safeKey}" title="Save to Compare Shortlist">${isSaved ? 'Saved' : 'Save'}</button>
               </div>
             </div>
           </article>
@@ -3748,16 +4367,54 @@
       }).join('');
 
       const trailingSkeletons =
-        pendingArr.length > 0 && activeMarketFilter === 'all'
+        pendingArr.length > 0 && activeMarketFilter === 'all' && visibleList.length < 12
           ? buildSkeletonCardsHtml(Math.min(3, pendingArr.length), pendingArr)
           : '';
       resultsGrid.innerHTML = cardsHtml + trailingSkeletons;
+
+      if (loadMoreWrap && loadMoreBtn) {
+        if (remaining > 0) {
+          loadMoreBtn.textContent = `Show more (${remaining} remaining of ${list.length})`;
+          loadMoreWrap.classList.add('visible');
+        } else {
+          loadMoreWrap.classList.remove('visible');
+        }
+      }
     }
 
-    const ALL_15_PORTALS = [
-      'car.gr', 'theparking.eu', 'autoscout24.com', 'mobile.de', 'autouncle.de',
-      'sauto.cz', 'willhaben.at', 'subito.it', 'otomoto.pl', 'autovit.ro',
-      'standvirtual.com', 'marktplaats.nl', '2dehands.be', 'autobazar.eu', 'coches.com'
+    // Delegated click handler on resultsGrid (zero inline JSON.stringify overhead!)
+    resultsGrid.addEventListener('click', (ev) => {
+      const target = ev.target.closest('[data-action]');
+      if (!target) return;
+      const action = target.dataset.action;
+      const key = target.dataset.key;
+      if (action === 'copy') {
+        ev.stopPropagation();
+        window.copyTextToClipboard(target.dataset.copyVal || '', target.dataset.copyLabel || 'Text');
+        return;
+      }
+      if (action === 'add-vin') {
+        ev.stopPropagation();
+        window.promptAddVin(target, ev);
+        return;
+      }
+      if (action === 'toggle-save') {
+        ev.stopPropagation();
+        toggleSaveByItem(listingsByKey.get(key) || savedShortlistMap[key]);
+        return;
+      }
+      if (action === 'open-dossier') {
+        const item = listingsByKey.get(key) || savedShortlistMap[key];
+        if (item) openListingObject(item);
+      }
+    });
+
+    const ALL_PORTALS = [
+      'car.gr', 'autoscout24.com', 'olx.pl', 'aaaauto.cz', 'aaaauto.sk', 'aaaauto.pl',
+      'auto.bazos.sk', 'auto.bazos.cz', 'sauto.cz', 'autobazar.eu', 'motogratka.pl',
+      'autotrack.nl', 'marktplaats.nl', '2dehands.be', 'otomoto.pl', 'autovit.ro',
+      'standvirtual.com', 'willhaben.at', 'subito.it', 'coches.com', 'theparking.eu',
+      'mobile.de', 'autouncle.de'
     ];
 
     function updateSummaryKpis(data) {
@@ -3769,14 +4426,16 @@
       document.getElementById('statMinLanded').textContent = fmtEur(data.stats?.lowestLandedGreeceEur);
 
       const allItems = data.listings || [];
-      const vinOrPlateCount = allItems.filter(x => x.vin || x.licensePlate).length;
+      const vinOrPlateCount = allItems.filter(x => x.vin || x.licensePlate || x.carPassVerified).length;
       const vatDedCount = allItems.filter(x => x.vatDeductible).length;
       document.getElementById('statDomesticGr').textContent = `${vinOrPlateCount} / ${allItems.length}`;
       document.getElementById('statBestPick').textContent = `${vatDedCount} VAT-Deductible (Netto B2B)`;
 
-      const best = data.bestOverallAcrossEuropeTop5?.[0];
-      if (best) {
-        document.getElementById('statBestSub').textContent = `Best: ${best.marketplace} (${best.country}) · ${fmtEur(best.priceEur)} EU`;
+      // Always match the LOWEST LANDED IN GREECE sublabel to the actual lowest-landed clean car!
+      const lowest = data.stats?.lowestLandedItem || data.bestOverallAcrossEuropeTop5?.[0];
+      if (lowest) {
+        const mktTag = lowest.country === 'GR' ? 'GR' : 'EU';
+        document.getElementById('statBestSub').textContent = `Lowest: ${lowest.marketplace} (${lowest.country}) · ${fmtEur(lowest.priceEur)} ${mktTag}`;
       } else if (pendingPortalsSet.size === 0) {
         document.getElementById('statBestSub').textContent = 'Includes Customs + Transit';
       }
@@ -3785,11 +4444,18 @@
     function renderMarketPills() {
       const mMap = currentData?.marketplaces || {};
       const totalCount = currentData?.totalListingsReturned ?? 0;
-      const portalOrder = ALL_15_PORTALS.filter(p => mMap[p] || pendingPortalsSet.has(p));
+      const isScanning = pendingPortalsSet.size > 0;
+      const portalOrder = ALL_PORTALS.filter((p) => {
+        if (pendingPortalsSet.has(p)) return true;
+        const info = mMap[p];
+        if (!info) return false;
+        // Hide 0-count error-free portals once scan finishes to keep the bar super clean
+        return isScanning || info.count > 0 || Boolean(info.error);
+      });
 
       marketPills.innerHTML = `
         <button type="button" class="portal-pill ${activeMarketFilter === 'all' ? 'active' : ''}" data-m="all">
-          <span>All Portals</span>
+          <span>All</span>
           <span class="portal-count">${totalCount}</span>
         </button>
       ` + portalOrder.map((name) => {
@@ -3798,17 +4464,21 @@
           return `
             <button type="button" class="portal-pill pending" data-m="${name}">
               <span>${name}</span>
-              <span class="portal-count">loading</span>
+              <span class="portal-count">…</span>
             </button>
           `;
         }
         const vinTag = info.enrichingDetails
-          ? `<span class="portal-vin-tag" style="background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border);">VIN scan</span>`
-          : info.vinsExtracted
-            ? `<span class="portal-vin-tag">${info.vinsExtracted} VIN${info.vinsExtracted > 1 ? 's' : ''}</span>`
-            : info.platesExtracted
-              ? `<span class="portal-vin-tag">${info.platesExtracted} Plate${info.platesExtracted > 1 ? 's' : ''}</span>`
-              : '';
+          ? `<span class="portal-vin-tag" style="background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border);">VINs…</span>`
+          : info.error
+            ? `<span class="portal-vin-tag" style="background:var(--danger-soft);color:var(--danger);border-color:var(--danger-border);" title="${escHtml(info.error)}">err</span>`
+            : info.vinsExtracted
+              ? `<span class="portal-vin-tag">${info.vinsExtracted}V</span>`
+              : info.platesExtracted
+                ? `<span class="portal-vin-tag">${info.platesExtracted}P</span>`
+                : info.carPassCount
+                  ? `<span class="portal-vin-tag">${info.carPassCount}CP</span>`
+                  : '';
         return `
           <button type="button" class="portal-pill done ${activeMarketFilter === name ? 'active' : ''}" data-m="${name}">
             <span>${name}</span>
@@ -3821,24 +4491,83 @@
       for (const chip of marketPills.querySelectorAll('.portal-pill')) {
         chip.addEventListener('click', () => {
           activeMarketFilter = chip.dataset.m;
+          visibleLimit = 60;
           renderMarketPills();
           renderListings();
         });
       }
     }
 
-    async function runSearch() {
+    function scheduleStreamRender() {
+      if (streamRenderTimer) return;
+      streamRenderTimer = setTimeout(() => {
+        streamRenderTimer = null;
+        if (currentData) {
+          updateSummaryKpis(currentData);
+          renderMarketPills();
+          renderListings();
+        }
+      }, 160);
+    }
+
+    function resetSearchControls(statusMsg) {
+      if (activeSearchWatchdog) {
+        clearTimeout(activeSearchWatchdog);
+        activeSearchWatchdog = null;
+      }
+      if (streamRenderTimer) {
+        clearTimeout(streamRenderTimer);
+        streamRenderTimer = null;
+      }
+      pendingPortalsSet.clear();
+      searchBtn.disabled = false;
+      searchBtn.textContent = 'Search';
+      document.getElementById('stopSearchBtn')?.classList.remove('visible');
+      if (statusMsg) {
+        const st = document.getElementById('streamStatusText');
+        if (st) st.textContent = statusMsg;
+      }
+    }
+
+    function stopActiveSearch(reason = 'Search stopped — showing loaded results.') {
+      activeSearchSeq++;
       if (activeEventSource) {
-        activeEventSource.close();
+        try { activeEventSource.close(); } catch {}
         activeEventSource = null;
       }
+      if (activeFallbackAbort) {
+        try { activeFallbackAbort.abort(); } catch {}
+        activeFallbackAbort = null;
+      }
+      const streamProgressFill = document.getElementById('streamProgressFill');
+      if (streamProgressFill) streamProgressFill.style.width = '100%';
+      resetSearchControls(reason);
+      if (currentData) {
+        updateSummaryKpis(currentData);
+        renderMarketPills();
+        renderListings();
+      }
+    }
 
+    async function runSearch() {
+      const qVal = qInput.value.trim();
+      if (!qVal) {
+        qInput.focus();
+        return;
+      }
+
+      stopActiveSearch();
+      const mySeq = ++activeSearchSeq;
+      visibleLimit = 60;
+
+      document.getElementById('appMain')?.classList.remove('is-idle');
       searchBtn.disabled = true;
       searchBtn.textContent = 'Scanning…';
+      document.getElementById('stopSearchBtn')?.classList.add('visible');
       activeMarketFilter = 'all';
 
       const sp = new URLSearchParams({
-        q: qInput.value.trim(),
+        q: qVal,
         source: sourceSelect.value,
         minYear: minYearInput.value.trim(),
         maxPrice: maxPriceInput.value.trim(),
@@ -3850,14 +4579,14 @@
       const streamVinCounter = document.getElementById('streamVinCounter');
       const streamProgressFill = document.getElementById('streamProgressFill');
 
-      pendingPortalsSet = new Set(sourceSelect.value === 'all' ? ALL_15_PORTALS : [sourceSelect.value]);
+      pendingPortalsSet = new Set(sourceSelect.value === 'all' ? ALL_PORTALS : [sourceSelect.value]);
       renderedCardKeysSet = new Set();
       currentData = { totalListingsReturned: 0, marketplaces: {}, listings: [] };
 
       streamBanner.classList.add('visible');
-      streamStatusText.textContent = `Scanning ${pendingPortalsSet.size} European portals in parallel…`;
+      streamStatusText.textContent = `Scanning ${pendingPortalsSet.size} European portals…`;
       streamVinCounter.textContent = `0 VINs · 0 Plates`;
-      streamProgressFill.style.width = '6%';
+      streamProgressFill.style.width = '8%';
 
       renderMarketPills();
       renderListings();
@@ -3866,8 +4595,32 @@
         const es = new EventSource(`/search-stream?${sp.toString()}`);
         activeEventSource = es;
         let quotaBlocked = false;
+        let finished = false;
+
+        const doneOnce = () => {
+          if (finished) return;
+          finished = true;
+          resolve();
+        };
+
+        // Client-side 30s watchdog so the UI can NEVER remain stuck on "Scanning…"
+        activeSearchWatchdog = setTimeout(() => {
+          if (mySeq !== activeSearchSeq || finished) return;
+          if (activeEventSource === es) {
+            try { es.close(); } catch {}
+            activeEventSource = null;
+          }
+          streamProgressFill.style.width = '100%';
+          const cnt = currentData?.totalListingsReturned || 0;
+          resetSearchControls(cnt > 0 ? `Loaded ${cnt} listings (some slow portals timed out).` : 'Search timed out — please try again.');
+          updateSummaryKpis(currentData);
+          renderMarketPills();
+          renderListings();
+          doneOnce();
+        }, 30000);
 
         es.addEventListener('quota_exceeded', (ev) => {
+          if (mySeq !== activeSearchSeq) return;
           quotaBlocked = true;
           try {
             const msg = JSON.parse(ev.data);
@@ -3875,117 +4628,151 @@
               window.updateQuotaPillUI(msg.quota);
             }
             streamProgressFill.style.width = '100%';
-            streamStatusText.textContent = `⛔ ${msg.error || "Scrape limit reached for code 'test5' (5/5 scrapes used)."} Click 'Lock' to switch to an operator password.`;
             streamVinCounter.textContent = `0/5 Scrapes Left`;
-          } catch {}
-          pendingPortalsSet.clear();
-          renderMarketPills();
-          renderListings();
+            resetSearchControls(`⛔ ${msg.error || "Scrape limit reached."}`);
+          } catch {
+            resetSearchControls('⛔ Scrape limit reached.');
+          }
           es.close();
           activeEventSource = null;
-          searchBtn.disabled = false;
-          searchBtn.textContent = 'Search 15 Portals';
-          resolve();
+          renderMarketPills();
+          renderListings();
+          doneOnce();
         });
 
         es.addEventListener('init', (ev) => {
+          if (mySeq !== activeSearchSeq) return;
           try {
             const msg = JSON.parse(ev.data);
             if (msg.quota && typeof window.updateQuotaPillUI === 'function') {
               window.updateQuotaPillUI(msg.quota);
             }
-            pendingPortalsSet = new Set(msg.portals || ALL_15_PORTALS);
+            pendingPortalsSet = new Set(msg.portals || ALL_PORTALS);
             renderMarketPills();
-            renderListings();
-          } catch {}
+          } catch (err) {
+            console.warn('SSE init parse error:', err);
+          }
         });
 
         es.addEventListener('portal', (ev) => {
+          if (mySeq !== activeSearchSeq) return;
           try {
             const msg = JSON.parse(ev.data);
             pendingPortalsSet.delete(msg.marketplace);
             currentData = msg.partialPayload;
 
             const s1Loaded = msg.stage1LoadedPortals || msg.completedPortals || 1;
-            const pct = Math.round(((s1Loaded * 0.65 + msg.completedPortals * 0.35) / Math.max(1, msg.totalPortals)) * 100);
+            const pct = Math.min(96, Math.round(((s1Loaded * 0.65 + msg.completedPortals * 0.35) / Math.max(1, msg.totalPortals)) * 100));
             streamProgressFill.style.width = `${pct}%`;
 
             const allList = currentData.listings || [];
             const totalVins = allList.filter(x => x.vin).length;
             const totalPlates = allList.filter(x => x.licensePlate).length;
 
-            const stageNote = msg.stage === 1
-              ? `${msg.marketplace} (${msg.count} ads · scanning VINs)`
-              : `${msg.marketplace} (${msg.count} ads)`;
-
-            streamStatusText.textContent = `${s1Loaded}/${msg.totalPortals} portals loaded (${msg.completedPortals}/${msg.totalPortals} VIN-verified) — ${stageNote}`;
+            streamStatusText.textContent = `${s1Loaded}/${msg.totalPortals} portals (${msg.completedPortals}/${msg.totalPortals} verified) · ${msg.marketplace}`;
             streamVinCounter.textContent = `${totalVins} VINs · ${totalPlates} Plates`;
 
-            updateSummaryKpis(currentData);
-            renderMarketPills();
-            renderListings();
-          } catch {}
+            // Throttled repaint prevents main-thread freezes during rapid SSE bursts
+            scheduleStreamRender();
+          } catch (err) {
+            console.warn('SSE portal render error:', err);
+          }
         });
 
         es.addEventListener('complete', (ev) => {
+          if (mySeq !== activeSearchSeq) return;
           try {
             const finalData = JSON.parse(ev.data);
             if (finalData.quota && typeof window.updateQuotaPillUI === 'function') {
               window.updateQuotaPillUI(finalData.quota);
             }
-            pendingPortalsSet.clear();
             currentData = finalData;
             streamProgressFill.style.width = '100%';
 
             const allList = currentData.listings || [];
             const totalVins = allList.filter(x => x.vin).length;
             const totalPlates = allList.filter(x => x.licensePlate).length;
+            const totalCarPass = allList.filter(x => x.carPassVerified).length;
+            const dedupNote = finalData.dedupedCount ? ` · ${finalData.dedupedCount} dupes merged` : '';
+            const fxPill = document.getElementById('portalStatusPill');
+            if (fxPill && finalData.fxRatesAsOf) {
+              fxPill.title = `23 European portals live · ECB FX: ${finalData.fxRatesAsOf}`;
+            }
 
-            streamStatusText.textContent = `Resolved ${finalData.totalListingsReturned} listings across ${Object.keys(finalData.marketplaces || {}).length} portals in ${(finalData.totalWallClockMs / 1000).toFixed(2)}s`;
-            streamVinCounter.textContent = `${totalVins} VINs · ${totalPlates} Plates`;
+            resetSearchControls(
+              `${finalData.totalListingsReturned} unique listings${dedupNote} across ${Object.keys(finalData.marketplaces || {}).length} portals in ${(finalData.totalWallClockMs / 1000).toFixed(1)}s${finalData.fxRatesAsOf ? ` · FX ${finalData.fxRatesAsOf}` : ''}`
+            );
+            streamVinCounter.textContent = `${totalVins} VINs · ${totalPlates} Plates${totalCarPass ? ` · ${totalCarPass} Car-Pass` : ''}`;
 
             updateSummaryKpis(currentData);
             renderMarketPills();
             renderListings();
             reapplyManualVins().catch(() => {});
-          } catch {}
+          } catch (err) {
+            console.error('SSE complete error:', err);
+            resetSearchControls('Search finished with a display error — try refreshing.');
+          }
           es.close();
           activeEventSource = null;
-          searchBtn.disabled = false;
-          searchBtn.textContent = 'Search 15 Portals';
-          resolve();
+          doneOnce();
         });
 
         es.onerror = async () => {
+          if (mySeq !== activeSearchSeq || finished) return;
           es.close();
           activeEventSource = null;
-          pendingPortalsSet.clear();
           if (quotaBlocked) {
-            searchBtn.disabled = false;
-            searchBtn.textContent = 'Search 15 Portals';
-            resolve();
+            resetSearchControls();
+            doneOnce();
+            return;
+          }
+          // If we already received substantial results before disconnect, finalize cleanly instead of blocking
+          if ((currentData?.listings?.length || 0) > 0) {
+            streamProgressFill.style.width = '100%';
+            resetSearchControls(`Loaded ${currentData.listings.length} listings (stream closed early).`);
+            updateSummaryKpis(currentData);
+            renderMarketPills();
+            renderListings();
+            doneOnce();
             return;
           }
           try {
-            const r = await fetch(`/search?${sp.toString()}`);
+            activeFallbackAbort = new AbortController();
+            const fbTimer = setTimeout(() => activeFallbackAbort?.abort(), 22000);
+            const r = await fetch(`/search?${sp.toString()}`, { signal: activeFallbackAbort.signal });
+            clearTimeout(fbTimer);
+            if (mySeq !== activeSearchSeq) return;
+            if (r.status === 401) {
+              resetSearchControls('Session locked — please unlock again.');
+              lockWorkspaceUI();
+              doneOnce();
+              return;
+            }
             const d = await r.json();
             if (d.quota && typeof window.updateQuotaPillUI === 'function') {
               window.updateQuotaPillUI(d.quota);
             }
             if (r.status === 429 || d.quotaExceeded) {
-              streamStatusText.textContent = `⛔ ${d.error || "Scrape limit reached for code 'test5' (5/5 scrapes used)."}`;
               streamVinCounter.textContent = `0/5 Scrapes Left`;
+              resetSearchControls(`⛔ ${d.error || 'Scrape limit reached.'}`);
             } else {
               currentData = d;
+              streamProgressFill.style.width = '100%';
+              resetSearchControls(`${d.totalListingsReturned ?? 0} listings loaded in ${((d.totalWallClockMs || 0) / 1000).toFixed(1)}s`);
               updateSummaryKpis(currentData);
               renderMarketPills();
               renderListings();
               reapplyManualVins().catch(() => {});
             }
-          } catch {}
-          searchBtn.disabled = false;
-          searchBtn.textContent = 'Search 15 Portals';
-          resolve();
+          } catch (err) {
+            if (mySeq === activeSearchSeq) {
+              streamProgressFill.style.width = '100%';
+              resetSearchControls(`Search failed (${err?.name === 'AbortError' ? 'timed out' : 'connection error'}) — click Search to retry.`);
+              renderMarketPills();
+              renderListings();
+            }
+          }
+          doneOnce();
         };
       });
     }
@@ -4347,8 +5134,10 @@
 
     async function fetchCustomCalc() {
       const checkedOpts = [...optionsGrid.querySelectorAll('.opt-checkbox:checked')].map(cb => cb.value);
+      const activeIt = window._activeDossierListingItem || {};
       const sp = new URLSearchParams({
         vin: document.getElementById('calcVinInput').value.trim(),
+        plate: document.getElementById('calcPlateInput') ? document.getElementById('calcPlateInput').value.trim() : '',
         category: document.getElementById('calcCategory').value,
         title: document.getElementById('calcTitle').value,
         priceEur: document.getElementById('calcPrice').value,
@@ -4364,6 +5153,8 @@
         gvwKg: document.getElementById('calcGvw').value,
         vatRegime: document.getElementById('calcVatRegime').value,
         listPriceEur: document.getElementById('calcListPrice').value,
+        rdwCatalogPriceEur: activeIt.rdwCatalogPriceEur ? String(activeIt.rdwCatalogPriceEur) : '',
+        brutoBpmEur: activeIt.brutoBpmEur ? String(activeIt.brutoBpmEur) : '',
         greekRetailEur: document.getElementById('calcGreekRetail') ? document.getElementById('calcGreekRetail').value : '',
         greekTrimKey: document.getElementById('calcGreekTrimKey') ? document.getElementById('calcGreekTrimKey').value : '',
         buildSheetText: document.getElementById('calcBuildSheetText') ? document.getElementById('calcBuildSheetText').value : '',
@@ -4804,20 +5595,20 @@
       handleDecodeVin();
     };
 
-    window.openListingCalc = function(encodedItem) {
-      const item = JSON.parse(decodeURIComponent(encodedItem));
+    function openListingObject(item) {
+      if (!item) return;
       const gi = item.greekImport || {};
       document.getElementById('calcCategory').value = gi.category || 'passenger';
-      document.getElementById('calcTitle').value = item.title || 'BMW i8';
-      document.getElementById('calcPrice').value = item.priceEur || 45000;
+      document.getElementById('calcTitle').value = item.title || 'Vehicle';
+      document.getElementById('calcPrice').value = item.priceEur || 25000;
       document.getElementById('calcCountry').value = (gi.originCountry && gi.originCountry !== 'GR' && gi.originCountry !== 'EU') ? gi.originCountry : 'DE';
-      document.getElementById('calcReg').value = item.registration || String(item.year || 2018);
+      document.getElementById('calcReg').value = item.registration || String(item.year || 2019);
       document.getElementById('calcKm').value = item.mileageKm || 50000;
-      document.getElementById('calcCc').value = gi.cc || item.cc || 1499;
-      document.getElementById('calcCo2').value = gi.co2 ?? 42;
-      document.getElementById('calcFuel').value = gi.fuel || 'plugin_hybrid';
-      document.getElementById('calcBody').value = gi.body || 'coupe';
-      document.getElementById('calcSeats').value = gi.seats || 4;
+      document.getElementById('calcCc').value = gi.cc || item.cc || 1998;
+      document.getElementById('calcCo2').value = gi.co2 ?? 135;
+      document.getElementById('calcFuel').value = gi.fuel || 'petrol';
+      document.getElementById('calcBody').value = gi.body || 'sedan';
+      document.getElementById('calcSeats').value = gi.seats || 5;
       document.getElementById('calcGvw').value = gi.gvwKg || 2000;
       document.getElementById('calcVatRegime').value = item.vatDeductible ? 'eu_vat_invoice' : item.marginScheme ? 'margin_scheme' : 'auto';
       document.getElementById('calcListPrice').value = item.decodedVin?.listPriceEur || '';
@@ -4849,10 +5640,14 @@
       renderCalcBreakdown(gi);
       calcModal.classList.add('open');
       runDeepResearchModal(item, true);
+    }
+
+    window.openListingCalc = function(encodedItem) {
+      openListingObject(JSON.parse(decodeURIComponent(encodedItem)));
     };
 
     window.openDeepResearchForItem = function(encodedItem) {
-      window.openListingCalc(encodedItem);
+      openListingObject(JSON.parse(decodeURIComponent(encodedItem)));
     };
 
     window.runDeepResearchModal = async function(itemOpt, silentTabSwitch = false) {
@@ -4945,6 +5740,9 @@
           if (vd.listPriceEur && !document.getElementById('calcListPrice').value) {
             document.getElementById('calcListPrice').value = vd.listPriceEur;
             specsUpdated = true;
+          } else if (vd.rdwRegistry?.rdwNetPreTaxEur && !document.getElementById('calcListPrice').value) {
+            document.getElementById('calcListPrice').value = vd.rdwRegistry.rdwNetPreTaxEur;
+            specsUpdated = true;
           }
           if (extSpecs.registration && (!document.getElementById('calcReg').value || /^\d{4}$/.test(document.getElementById('calcReg').value.trim()))) {
             document.getElementById('calcReg').value = extSpecs.registration;
@@ -4957,6 +5755,29 @@
           if (extSpecs.co2 !== null && extSpecs.co2 !== undefined) {
             document.getElementById('calcCo2').value = extSpecs.co2;
             specsUpdated = true;
+          }
+          if (extSpecs.cc && (!Number(document.getElementById('calcCc').value) || Number(document.getElementById('calcCc').value) > 12000)) {
+            document.getElementById('calcCc').value = extSpecs.cc;
+            specsUpdated = true;
+          }
+          // Sync any newly discovered VIN / Plate / RDW / Car-Pass back onto the active listing card in the grid!
+          if (window._activeDossierListingItem && (rep.vin || rep.licensePlate || extSpecs.carPass?.active || vd.rdwRegistry)) {
+            const patched = { ...window._activeDossierListingItem };
+            if (rep.vin) patched.vin = rep.vin;
+            if (rep.licensePlate) patched.licensePlate = rep.licensePlate;
+            if (vd.rdwRegistry?.rdwCatalogPriceEur) {
+              patched.rdwCatalogPriceEur = vd.rdwRegistry.rdwCatalogPriceEur;
+              patched.brutoBpmEur = vd.rdwRegistry.brutoBpmEur || patched.brutoBpmEur;
+              patched.rdwNetPreTaxEur = vd.rdwRegistry.rdwNetPreTaxEur || patched.rdwNetPreTaxEur;
+            }
+            if (extSpecs.carPass?.active) {
+              patched.carPassVerified = true;
+              patched.carPass = extSpecs.carPass;
+            }
+            window._activeDossierListingItem = patched;
+            replaceListingEverywhere(listingKey(patched), patched);
+            updateSummaryKpis(currentData);
+            renderListings();
           }
           const detOpts = rep.inspected?.detectedOptions || [];
           if (Array.isArray(detOpts) && detOpts.length > 0) {
@@ -5000,6 +5821,7 @@
       const mkt = rep.marketAnomalyAudit || {};
       const vd = rep.vinDossier || {};
       const rdw = vd.rdwRegistry || null;
+      const carPass = rep.inspected?.extractedSpecs?.carPass || rep.carPass || null;
       const recalls = vd.recalls || [];
       const ownerComplaints = vd.ownerComplaints || [];
       const detOpts = rep.inspected?.detectedOptions || [];
@@ -5240,6 +6062,14 @@
                     <span class="receipt-label">Dutch RDW Registry &amp; Odometer Verdict</span>
                     <span class="receipt-val" style="color:${rdw.odometerVerdict === 'Onlogisch' || rdw.isImportedToNl ? 'var(--warn)' : 'var(--success)'};">
                       1st Reg: ${rdw.registrationFullDate || '—'}${rdw.isImportedToNl ? ` &rarr; NL Import: ${rdw.nlFirstRegistrationDate} (+${rdw.importLagYears} yrs)` : ''} · Odo: ${rdw.odometerVerdict || '—'}${rdw.odometerExplanationNote ? ` (${rdw.odometerExplanationNote})` : ''} · Catalog €${(rdw.rdwCatalogPriceEur || 0).toLocaleString()}
+                    </span>
+                  </div>
+                ` : ''}
+                ${carPass?.active ? `
+                  <div class="receipt-row">
+                    <span class="receipt-label">Official Belgian Car-Pass VHR</span>
+                    <span class="receipt-val" style="color:${carPass.postAccidentInspectionRequired || carPass.openRecallIndicator ? 'var(--danger)' : 'var(--success)'};">
+                      ${carPass.euroClass ? `${carPass.euroClass}` : 'Verified'}${carPass.co2 != null ? ` · ${carPass.co2} g/km${carPass.co2Cycle ? ` (${carPass.co2Cycle})` : ''}` : ''}${carPass.registration ? ` · 1st Reg: ${carPass.registration}` : ''}${carPass.odometerReadingsCount ? ` · ${carPass.odometerReadingsCount} logged km readings (latest ${(carPass.latestCarPassKm || 0).toLocaleString()} km)` : ''}${carPass.openRecallIndicator ? ' · ⚠ OPEN RECALL' : ''}${carPass.postAccidentInspectionRequired ? ' · ⚠ POST-ACCIDENT CHECK REQ' : ''}${carPass.carPassUrl ? ` · <a href="${carPass.carPassUrl}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Open VHR ↗</a>` : ''}
                     </span>
                   </div>
                 ` : ''}
@@ -5833,13 +6663,13 @@
       const container = document.getElementById('radarResultsContainer');
       const modelsRaw = document.getElementById('radarModelsInput').value.trim();
       btn.disabled = true;
-      btn.textContent = 'Scanning 15 Portals Across Watchlist…';
+      btn.textContent = 'Scanning 23 Portals Across Watchlist…';
       container.innerHTML = `
         <div class="receipt-box" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <div style="display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--fg);">
               <span class="autosave-dot"></span>
-              <span>Scanning 15 European Portals for [${modelsRaw}] vs. Greek Domestic (car.gr) Floor…</span>
+              <span>Scanning 23 European Portals for [${modelsRaw}] vs. Greek Domestic (car.gr) Floor…</span>
             </div>
             <span class="inst-tag ok">LIVE RADAR SCAN</span>
           </div>
@@ -5937,14 +6767,63 @@
         container.innerHTML = `<div class="alert-note">${err.message}</div>`;
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Scan Watchlist Across 15 EU Portals';
+        btn.textContent = 'Scan Watchlist Across 23 EU Portals';
       }
     }
+
+    function updateFilterCountBadge() {
+      let count = 0;
+      if (sourceSelect.value !== 'all') count++;
+      if (minYearInput.value.trim()) count++;
+      if (maxPriceInput.value.trim()) count++;
+      if (maxKmInput.value.trim()) count++;
+      if (document.getElementById('buyerTaxModeSelect')?.value === 'b2b_netto') count++;
+      const dot = document.getElementById('filterCountDot');
+      if (dot) {
+        dot.textContent = String(count);
+        dot.classList.toggle('visible', count > 0);
+      }
+    }
+
+    document.getElementById('filtersToggleBtn')?.addEventListener('click', () => {
+      const drawer = document.getElementById('filtersDrawer');
+      const btn = document.getElementById('filtersToggleBtn');
+      const open = drawer?.classList.toggle('open');
+      btn?.classList.toggle('active', Boolean(open));
+      btn?.setAttribute('aria-expanded', String(Boolean(open)));
+    });
+
+    document.getElementById('resetFiltersBtn')?.addEventListener('click', () => {
+      sourceSelect.value = 'all';
+      minYearInput.value = '';
+      maxPriceInput.value = '';
+      maxKmInput.value = '';
+      sortSelect.value = 'price_asc';
+      const btm = document.getElementById('buyerTaxModeSelect');
+      if (btm) btm.value = 'private';
+      updateFilterCountBadge();
+      if (currentData?.listings?.length) renderListings();
+    });
+
+    for (const el of [sourceSelect, minYearInput, maxPriceInput, maxKmInput, document.getElementById('buyerTaxModeSelect')]) {
+      el?.addEventListener('change', updateFilterCountBadge);
+    }
+
+    document.getElementById('stopSearchBtn')?.addEventListener('click', () => stopActiveSearch());
+    document.getElementById('loadMoreBtn')?.addEventListener('click', () => {
+      visibleLimit += 60;
+      renderListings();
+    });
+    document.getElementById('brandResetBtn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      stopActiveSearch();
+      document.getElementById('appMain')?.classList.add('is-idle');
+      qInput.focus();
+    });
 
     document.getElementById('buyerTaxModeSelect').addEventListener('change', renderListings);
     document.getElementById('openRadarModalBtn').addEventListener('click', () => {
       radarModal.classList.add('open');
-      runArbitrageRadarScan();
     });
     document.getElementById('runRadarScanBtn').addEventListener('click', runArbitrageRadarScan);
     document.getElementById('closeRadarModalBtn').addEventListener('click', () => radarModal.classList.remove('open'));
@@ -5957,7 +6836,7 @@
       // If user has searched a different model in the sidebar, sync the calculator title & specs to match
       const activeSearchQuery = (document.getElementById('qInput')?.value || '').trim();
       const currentCalcTitle = (document.getElementById('calcTitle')?.value || '').trim();
-      if (activeSearchQuery && currentCalcTitle === 'BMW i8 Coupe' && !/bmw\s*i8/i.test(activeSearchQuery)) {
+      if (activeSearchQuery && (!currentCalcTitle || currentCalcTitle === 'BMW i8 Coupe') && !/bmw\s*i8/i.test(activeSearchQuery)) {
         document.getElementById('calcTitle').value = activeSearchQuery;
         syncCalculatorTitleSpecs();
       } else {
@@ -6027,32 +6906,12 @@
       if (authGateOverlay) authGateOverlay.classList.add('hidden');
       if (authErrorBox) authErrorBox.classList.remove('visible');
       window.updateQuotaPillUI(authData);
-      if (!hasTriggeredInitialSearch) {
-        hasTriggeredInitialSearch = true;
-        if (authData && authData.quotaLimited) {
-          const streamBanner = document.getElementById('streamProgressBanner');
-          const streamStatusText = document.getElementById('streamStatusText');
-          const streamVinCounter = document.getElementById('streamVinCounter');
-          const streamProgressFill = document.getElementById('streamProgressFill');
-          if (streamBanner) streamBanner.classList.add('visible');
-          if (streamProgressFill) streamProgressFill.style.width = '100%';
-          if (streamStatusText) {
-            streamStatusText.textContent = `Access code '${String(authData.code || 'test5').toUpperCase()}' unlocked (${authData.remainingScrapes}/${authData.maxScrapes} scrapes available) — enter a vehicle model and click 'Search 15 Portals'.`;
-          }
-          if (streamVinCounter) {
-            streamVinCounter.textContent = `${authData.remainingScrapes}/${authData.maxScrapes} Scrapes Left`;
-          }
-        } else {
-          runSearch();
-        }
-      }
+      // Never auto-search BMW i8 on load — stay calm and ready for the user's query!
+      setTimeout(() => qInput?.focus(), 60);
     }
 
     function lockWorkspaceUI() {
-      if (activeEventSource) {
-        try { activeEventSource.close(); } catch {}
-        activeEventSource = null;
-      }
+      stopActiveSearch();
       window.updateQuotaPillUI(null);
       document.body.classList.add('auth-locked');
       if (authGateOverlay) authGateOverlay.classList.remove('hidden');
