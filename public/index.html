@@ -3414,7 +3414,7 @@
       <section class="search-shell" id="searchShell">
         <div class="idle-heading">
           <h1>EU-27 Car Radar, Public VIN History &amp; Greek Import Cost</h1>
-          <p>Strictly <strong>EU-27 Member States</strong> (zero UK, CH, NO non-EU tariffs) across <span id="idlePortalCount">54 connected EU-27</span> portals. Automatically extracts VINs &amp; plates, sweeps <strong>every discovered VIN</strong> across all public safety, salvage, theft &amp; national registries (EU Safety Gate, UK DVSA, NHTSA, Transport Canada, NL RDW, DK DMR, SE Transportstyrelsen, BE Car-Pass, ADEME WLTP, SalesHistory/OSINT), and computes Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
+          <p>Strictly <strong>EU-27 Member States</strong> (zero UK, CH, NO non-EU tariffs) across <span id="idlePortalCount">55 connected EU-27</span> portals. Automatically extracts VINs &amp; plates, sweeps <strong>every discovered VIN</strong> across all public safety, salvage, theft &amp; national registries (EU Safety Gate, UK DVSA, NHTSA, Transport Canada, NL RDW, DK DMR, SE Transportstyrelsen, BE Car-Pass, ADEME WLTP, SalesHistory/OSINT), and computes Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
         </div>
 
         <form id="searchForm">
@@ -4870,7 +4870,7 @@
           resolve();
         };
 
-        // Client-side 30s watchdog so the UI can NEVER remain stuck on "Scanning…"
+        // Client-side 38s watchdog (well above server 19s deadline) so the UI can NEVER remain stuck on "Scanning…"
         activeSearchWatchdog = setTimeout(() => {
           if (mySeq !== activeSearchSeq || finished) return;
           if (activeEventSource === es) {
@@ -4883,8 +4883,9 @@
           updateSummaryKpis(currentData);
           renderMarketPills();
           renderListings();
+          if (cnt > 0 && currentData?.listings) startAutoVinSweep(currentData.listings);
           doneOnce();
-        }, 30000);
+        }, 38000);
 
         es.addEventListener('quota_exceeded', (ev) => {
           if (mySeq !== activeSearchSeq) return;
@@ -4929,21 +4930,25 @@
           try {
             const msg = JSON.parse(ev.data);
             pendingPortalsSet.delete(msg.marketplace);
-            currentData = msg.partialPayload;
+            if (msg.partialPayload) {
+              currentData = msg.partialPayload;
+            }
 
             const s1Loaded = msg.stage1LoadedPortals || msg.completedPortals || 1;
             const pct = Math.min(96, Math.round(((s1Loaded * 0.65 + msg.completedPortals * 0.35) / Math.max(1, msg.totalPortals)) * 100));
             streamProgressFill.style.width = `${pct}%`;
 
-            const allList = currentData.listings || [];
+            const allList = currentData?.listings || [];
             const totalVins = allList.filter(x => x.vin).length;
             const totalPlates = allList.filter(x => x.licensePlate).length;
 
             streamStatusText.textContent = `${s1Loaded}/${msg.totalPortals} portals (${msg.completedPortals}/${msg.totalPortals} verified) · ${msg.marketplace}`;
             streamVinCounter.textContent = `${totalVins} VINs · ${totalPlates} Plates`;
 
-            // Throttled repaint prevents main-thread freezes during rapid SSE bursts
-            scheduleStreamRender();
+            // Only schedule a DOM repaint when fresh listing data arrived in this frame
+            if (msg.partialPayload) {
+              scheduleStreamRender();
+            }
           } catch (err) {
             console.warn('SSE portal render error:', err);
           }
@@ -5940,6 +5945,10 @@
       switchDossierTab('history');
       renderCalcBreakdown(gi);
       calcModal.classList.add('open');
+      // Hydrate full statutory breakdown (scenarios, cliffs, warnings) asynchronously (~15ms) when compact list payload is used
+      if (!gi.isDomesticGreek && !gi.scenarios && typeof fetchCustomCalc === 'function') {
+        fetchCustomCalc().catch(() => {});
+      }
       runDeepResearchModal(item, true);
     }
 

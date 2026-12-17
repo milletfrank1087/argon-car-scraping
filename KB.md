@@ -1,22 +1,22 @@
 # Argon EU-27 Car Sourcing, Public VIN Intelligence & Greek Import Customs — Knowledge Base
 
 **Last Updated:** `2026-12-17`
-**Build:** `v6-eu27-54-portals-auto-vin-sweep`
+**Build:** `v6.1-eu27-55-portals-fast-sse-chromium`
 **Statutory Framework:** `ν. 5222/2025 Άρθ. 135–158 • ν. 5313/2026 Άρθ. 10–11 • ΑΑΔΕ Α.1203/2019–Α.1019/2026 • Ε.2036 & Ε.2039/2026 • ν. 5177/2025`
 
 ## 1. Mission & Core Philosophy
 
 Argon is an end-to-end **EU-27 vehicle discovery, automated public VIN intelligence, and Greek customs valuation platform**:
-1. **Strict EU-27 Customs Union Coverage ONLY (`EU27_COUNTRY_CODES`):** Searches **54 verified EU-27 portals** across Austria, Belgium, Bulgaria, Croatia, Czechia, Denmark, Finland, France, Germany, Greece, Hungary, Italy, Luxembourg (via AutoScout24 EU), Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, and Sweden. Strictly **excludes** UK (`GB`/`UK`), Switzerland (`CH`), Norway (`NO`), US, and all non-EU tariff territories at both portal query level (`cy=D,A,B,E,F,I,L,NL`) and the global aggregation gate (`isEu27Listing`).
+1. **Strict EU-27 Customs Union Coverage ONLY (`EU27_COUNTRY_CODES`):** Searches **55 verified EU-27 portals** across Austria, Belgium, Bulgaria, Croatia, Czechia, Denmark, Finland, France, Germany, Greece (`car.gr` + live `xe.gr`), Hungary, Italy, Luxembourg (via AutoScout24 EU), Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, and Sweden. Strictly **excludes** UK (`GB`/`UK`), Switzerland (`CH`), Norway (`NO`), US, and all non-EU tariff territories at both portal query level (`cy=D,A,B,E,F,I,L,NL`) and the global aggregation gate (`isEu27Listing`).
 2. **Maximum Legitimate VIN / Plate / Car-Pass Extraction:** Never bypasses CAPTCHAs, Proof-of-Work (e.g. KBA Altcha), anti-bot challenges, or `robots.txt` disallows. Extracts structured plaintext VINs from search payloads (`largus.fr`, `fr.renew.auto`, `olx.{pl,ro,pt,bg}`, `dasweltauto.{at,cz,sk,ro,hu,hr,si,bg}`, `aaaauto.{cz,sk,pl}`, `autobazar.eu`, `sauto.cz`), detail pages (`blocket.se`, `dba.dk`, `auto.bazos.{cz,sk}`, `motogratka.pl`, `mobile.bg`, `auto.bg`, `willhaben.at`, `subito.it`, `autoscout24.com`, `mobile.de`/Kleinanzeigen), OLX AES-256-GCM decryption (`otomoto.pl`, `autovit.ro`, `standvirtual.com`), Dutch RDW plates (`autotrack.nl`, `autotrader.nl`, `marktplaats.nl`, `autoscout24.com`), Danish DMR plate→VIN unlock (`dba.dk` → `tjekbil.dk`), Swedish plates (`blocket.se` → `car.info`), and Belgian Car-Pass (`2dehands.be`, `2ememain.be`, `autoscout24.com`).
 3. **Automatic Exhaustive Public VIN Intelligence Sweep (`POST /api/vin-sweep-stream`):** After every search, automatically sweeps **every discovered VIN & EU plate** across all open government, safety recall, emissions, national motor registry, and open-web salvage/theft databases — surfacing live risk/clean badges right on every listing card and inside the **History-First 3-Tab Dossier**.
 4. **Zero Hardcoding & Generation-Aware Relevance:** Single source-of-truth `PORTAL_CATALOG` + `/api/portals`, live ECB daily XML FX rates, generation boundary enforcement (`corvette c8` → MY2020+, rejects C7/C6/C5; `992` → MY2019+, rejects 991/997), and dynamic statutory `clearanceDate`.
 
 ---
 
-## 2. Active EU-27 Portal Matrix (54 Strictly EU-27 Portals)
+## 2. Active EU-27 Portal Matrix (55 Strictly EU-27 Portals)
 
-All 54 portals run in parallel via SSE `/search-stream` with Stage 1 instant results and Stage 2 detail VIN/plate enrichment (18s per-portal hard timeout, 30s client watchdog):
+All 55 portals run in parallel via coalesced SSE `/search-stream` (80%-slimmer compact listing payloads, ~180B progress ticks for empty portals, 1.8s throttled `partialPayload` snapshots, 15s per-portal timeout, 19s server SSE deadline, 38s client watchdog):
 
 ### High-Yield Direct-VIN Portals (Structured / Search-Page / 80–100% Detail VINs)
 | Portal | Country | Currency | VIN / Plate Mechanism |
@@ -40,7 +40,8 @@ All 54 portals run in parallel via SSE `/search-stream` with Stage 1 instant res
 | `autoscout24.com` | EU-27 (`cy=D,A,B,E,F,I,L,NL`) | Multi-page + NL/BE/FR/IT/ES/AT/LU EU-only slices + 40-ad detail enrichment (NL RDW plates + BE Car-Pass) |
 | `carvago.com` | EU-27 | Pan-EU certified dealer inventory (`__NEXT_DATA__.searchResults.items`), strictly EU-27 filtered |
 | `theparking.eu` | EU-27 | Direct native HTML parser, strictly EU-27 filtered (no fake clones) |
-| `car.gr` | GR | Live 2-tab `--headless=new` Chrome pool (domestic GR benchmark; snapshot fallback only if datacenter-blocked) |
+| `car.gr` | GR | Live 2-tab `--headless=new` Chromium pool (Alpine system Chromium installed in `Dockerfile`; snapshot fallback only if datacenter IP is refused) |
+| `xe.gr` | GR | Greece's #2 classifieds (`Χρυσή Ευκαιρία`) — pure HTTP 200 SSR JSON (`data-json-data`), zero Cloudflare, live Greek prices |
 | `mobile.de` | DE | Direct search + Kleinanzeigen.de real DE ads (`#viewad-details` & `representativeOfPage` isolated) |
 | `autotrack.nl` / `autotrader.nl` / `marktplaats.nl` / `gaspedaal.nl` | NL | Dutch Kenteken plate extraction → instant live Dutch Government RDW 8-table OpenData lookup |
 | `2dehands.be` / `2ememain.be` | BE (NL/FR) | Belgian Adevinta twins + parallel Belgian Car-Pass VHR extraction |

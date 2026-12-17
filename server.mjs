@@ -1640,9 +1640,17 @@ export async function ensureWarmSessions(forceRestart = false) {
       return installNativeWorkerPool('CLOUD_NATIVE_FETCH=1');
     }
 
-    // Prefer clean --headless=new Chrome/Chromium everywhere (passes car.gr 200 OK in ~100ms
-    // with zero visible flashing windows on Windows/Mac AND works on Linux/Zeabur when Chromium is installed).
+    // Prefer system Alpine/Linux Chromium if configured or installed, then Chrome/Edge/Playwright Chromium.
+    // Launches cleanly with --headless=new (passes car.gr 200 OK with zero visible windows on desktop & Docker).
+    const sysChromiumPaths = [
+      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+      '/usr/bin/chromium-browser',
+      '/usr/bin/chromium',
+      '/usr/bin/google-chrome',
+    ].filter((p, idx, arr) => p && arr.indexOf(p) === idx && fs.existsSync(p));
+
     const launchConfigs = [
+      ...sysChromiumPaths.map((executablePath) => ({ executablePath, headless: true })),
       { channel: 'chrome', headless: true },
       { channel: 'msedge', headless: true },
       { channel: undefined, headless: true },
@@ -1682,6 +1690,7 @@ export async function ensureWarmSessions(forceRestart = false) {
       try {
         browser = await chromium.launch({
           headless: cfg.headless,
+          ...(cfg.executablePath ? { executablePath: cfg.executablePath } : {}),
           ...(cfg.channel ? { channel: cfg.channel } : {}),
           args: [
             ...memoryOptimizedArgs,
@@ -1690,8 +1699,13 @@ export async function ensureWarmSessions(forceRestart = false) {
               : ['--window-position=-2400,-2400', '--window-size=1366,768']),
           ],
         });
+        console.log(`[WarmSessions] Launched headless Chromium (${cfg.executablePath || cfg.channel || 'playwright-bundled'})`);
         break;
-      } catch {}
+      } catch (e) {
+        if (cfg.executablePath) {
+          console.warn(`[WarmSessions] Failed to launch ${cfg.executablePath}: ${e.message?.slice(0, 140)}`);
+        }
+      }
     }
 
     if (!browser) {
@@ -5871,6 +5885,104 @@ export async function searchAutoBg(query, { minYear = '', maxPrice = '', maxKm =
 }
 
 /**
+ * Greece #2 Classifieds — xe.gr (Χρυσή Ευκαιρία):
+ * Pure HTTP 200 SSR embedded JSON (`data-json-data`), ZERO Cloudflare — provides live Greek listings
+ * even from cloud datacenter IPs!
+ */
+export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
+  const t0 = Date.now();
+  const parsed = parseMakeModelQuery(query);
+  const cleanQ = (parsed.rawWithoutBodyStyle || parsed.searchQueryClean || query || '').trim();
+  if (!cleanQ) return { marketplace: 'xe.gr', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+
+  const sp = new URLSearchParams({
+    transaction_name: 'buy',
+    item_type: 'auto',
+    free_text: cleanQ,
+  });
+  if (minYear) sp.set('minimum_registration_year', String(minYear));
+  if (maxPrice) sp.set('maximum_price', String(maxPrice));
+  if (maxKm) sp.set('maximum_mileage_km', String(maxKm));
+
+  const url = `https://www.xe.gr/automoto/results?${sp.toString()}`;
+  const res = await fetchTextFast(url, { timeoutMs: 7500, retries: 1 });
+  if (!res.ok || !res.text) {
+    return { marketplace: 'xe.gr', tookMs: Date.now() - t0, count: 0, error: res.error || `HTTP ${res.status}`, top3: [], listings: [] };
+  }
+
+  let rows = [];
+  const dataAttrM = res.text.match(/data-json-data="([^"]{40,})"/i);
+  if (dataAttrM) {
+    try {
+      const decoded = dataAttrM[1]
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, '&')
+        .replace(/&#39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>');
+      const parsedJson = JSON.parse(decoded);
+      if (Array.isArray(parsedJson?.results)) rows = parsedJson.results;
+    } catch {}
+  }
+
+  const minPriceGuard = parsed.vehicleType === 'motorcycle' || parsed.vehicleType === 'quad' ? 400 : 1200;
+  let listings = rows
+    .map((x) => {
+      const priceEur = parseDigits(x.price);
+      if (!priceEur || priceEur < minPriceGuard) return null;
+      const year = x.registration_year ? Number(x.registration_year) : parseYear(x.title);
+      const mileageKm = parseDigits(x.mileage_km);
+      const cc = parseDisplacementCc(x.engine_displacement_in_cc);
+      const powerHp = parseDigits(x.horsepower);
+      const title = String(x.title || '').trim();
+      if (!title) return null;
+      const adUrl = x.url ? (String(x.url).startsWith('http') ? x.url : `https://www.xe.gr${x.url}`) : url;
+      const rawImg = x.image_gallery?.[0];
+      const thumb =
+        (typeof rawImg === 'string' ? rawImg : rawImg?.url || rawImg?.src) ||
+        x.main_photo?.url ||
+        x.photos?.[0]?.url ||
+        (typeof x.image_url === 'string' ? x.image_url : null);
+      const crashed = detectDamagedOrSalvage(`${title} ${x.summary || ''}`);
+      return {
+        marketplace: 'xe.gr',
+        country: 'GR',
+        id: String(x.id || adUrl),
+        title,
+        variant: x.summary || null,
+        year: year && year >= 1960 && year <= 2027 ? year : null,
+        registration: year ? String(year) : null,
+        priceEur,
+        priceFormatted: `€ ${priceEur.toLocaleString('en-US')}`,
+        negotiable: false,
+        mileageKm,
+        mileageFormatted: mileageKm != null ? `${mileageKm.toLocaleString('en-US')} km` : null,
+        cc: cc || null,
+        powerHp: powerHp || null,
+        fuelType: x.fuel_type || null,
+        gearbox: x.transmission_type || null,
+        sellerType: x.is_commercial ? 'Dealer' : 'Private',
+        sellerName: x.company_title || null,
+        location: x.address || x.legacy_area_name || 'Greece',
+        crashed,
+        damaged: crashed,
+        isSnapshot: false,
+        thumbnail: thumb,
+        url: adUrl,
+      };
+    })
+    .filter(Boolean)
+    .filter((x) => isRelevantVehicleListing(x, query));
+
+  if (minYear) listings = listings.filter((x) => !x.year || x.year >= Number(minYear));
+  if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
+  if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
+
+  const ranked = scoreAndRankListings(listings, query);
+  return { marketplace: 'xe.gr', tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
+}
+
+/**
  * Unified Search across all active European marketplaces (dynamic PORTAL_CATALOG),
  * computing Greek Customs & Landed Price (ν. 5222/2025 + ν. 5313/2026) on every listing.
  */
@@ -5927,8 +6039,9 @@ function logPortalVinHealth(r, fallbackName) {
 }
 
 export const PORTAL_CATALOG = [
-  // Pan-EU (Strictly EU-27 filtered — zero UK/CH/NO!)
+  // Greece (Domestic GR Live Benchmarks) & Pan-EU (Strictly EU-27 filtered — zero UK/CH/NO!)
   { id: 'car.gr', label: 'GR — car.gr (Live Benchmark)', country: 'GR', badge: 'Live GR', keys: ['cargr', 'car.gr'], fn: searchCarGr },
+  { id: 'xe.gr', label: 'GR — xe.gr (Live Χρυσή Ευκαιρία)', country: 'GR', badge: 'Live GR', keys: ['xegr', 'xe.gr'], fn: searchXeGr },
   { id: 'autoscout24.com', label: 'EU-27 — AutoScout24', country: 'EU', badge: 'EU-27 + Detail VINs', keys: ['autoscout24', 'autoscout24.com'], fn: searchAutoScout24 },
   { id: 'carvago.com', label: 'EU-27 — Carvago Certified', country: 'EU', badge: 'EU-27 Certified', keys: ['carvago', 'carvago.com'], fn: searchCarvagoEu },
   { id: 'theparking.eu', label: 'EU-27 — TheParking', country: 'EU', badge: 'EU-27 Meta', keys: ['theparking', 'theparking.eu'], fn: searchTheParking },
@@ -6002,7 +6115,7 @@ export function getActiveMarketplaceTasks(query, options = {}) {
   const source = (options.source || 'all').toLowerCase();
   const entries = [];
 
-  const PORTAL_HARD_TIMEOUT_MS = 18000;
+  const PORTAL_HARD_TIMEOUT_MS = 15000;
   const addSource = (matchKeys, marketName, fn) => {
     if (source === 'all' || matchKeys.includes(source)) {
       entries.push({
@@ -6336,8 +6449,13 @@ export function computeAggregatePayload(query, results, t0) {
       }
     : null;
 
-  const isGreekItem = (x) => x.country === 'GR' || x.marketplace === 'car.gr' || x.greekImport?.isDomesticGreek;
-  const grItems = overallRanked.filter((x) => x.country === 'GR' || x.marketplace === 'car.gr');
+  const isGreekItem = (x) => x.country === 'GR' || x.marketplace === 'car.gr' || x.marketplace === 'xe.gr' || x.greekImport?.isDomesticGreek;
+  const grItemsAll = overallRanked.filter((x) => x.country === 'GR' || x.marketplace === 'car.gr' || x.marketplace === 'xe.gr');
+  const liveGrItems = grItemsAll.filter((x) => !x.isSnapshot);
+  const grSnapshotItems = grItemsAll.filter((x) => x.isSnapshot);
+  // Prefer LIVE Greek listings (live car.gr OR live xe.gr) whenever available!
+  const grItems = liveGrItems.length > 0 ? liveGrItems : grItemsAll;
+  const usingSnapshotForBenchmark = liveGrItems.length === 0 && grSnapshotItems.length > 0;
   // The Greek floor is the yardstick for every "savings vs Greece" figure. For a body-style search it may only
   // come from Greek ads CONFIRMED as that style, otherwise a roadster search is benchmarked against coupe prices.
   const grBenchItems = wantedBodyStyle ? grItems.filter((x) => x.bodyStyleMatch === 'confirmed') : grItems;
@@ -6352,7 +6470,6 @@ export function computeAggregatePayload(query, results, t0) {
     ? grDomesticPrices[Math.floor(grDomesticPrices.length / 2)]
     : null;
 
-  const grSnapshotItems = grItems.filter((x) => x.isSnapshot);
   const styleLabel = wantedBodyStyle === 'convertible' ? 'roadster / convertible' : wantedBodyStyle;
   const grBenchmarkNotes = [];
   if (wantedBodyStyle && grItems.length > 0 && grDomesticPrices.length === 0) {
@@ -6360,28 +6477,78 @@ export function computeAggregatePayload(query, results, t0) {
       `No Greek ad is confirmed as a ${styleLabel} (${grItems.length} Greek ad(s) found are other body styles or do not state it), so savings vs the Greek market are not shown.`
     );
   }
-  if (grSnapshotItems.length > 0) {
+  if (usingSnapshotForBenchmark) {
     grBenchmarkNotes.push(
       `Greek car.gr prices are a saved snapshot from ${grSnapshotItems[0].snapshotAsOf}, not live listings (the live car.gr API refuses datacenter traffic).`
     );
   }
   const grBenchmark = {
-    source: grItems.length === 0 ? 'none' : grSnapshotItems.length > 0 ? 'snapshot' : 'live',
-    snapshotAsOf: grSnapshotItems[0]?.snapshotAsOf ?? null,
+    source: grItems.length === 0 ? 'none' : usingSnapshotForBenchmark ? 'snapshot' : 'live',
+    snapshotAsOf: usingSnapshotForBenchmark ? (grSnapshotItems[0]?.snapshotAsOf ?? null) : null,
     listingsConsidered: grDomesticPrices.length,
     bodyStyleRequested: wantedBodyStyle,
     note: grBenchmarkNotes.join(' ') || null,
   };
 
-  for (const item of overallRanked) {
+  // Compact each listing's greekImport for fast network/SSE streaming (~80% payload size reduction!).
+  // Full statutory breakdown (scenarios, warnings, statutoryCliffs, sensitivityDrivers) is fetched
+  // on demand via /api/calculate-import (~15ms) when opening a vehicle's Dossier modal.
+  const compactListings = overallRanked.map((item) => {
     applyArbitrageFields(item, grFloor, grMedian, isGreekItem(item));
-  }
+    const gi = item.greekImport;
+    if (!gi || typeof gi !== 'object') return item;
+    const slimGi = {
+      isDomesticGreek: gi.isDomesticGreek,
+      isExactValuation: gi.isExactValuation,
+      isSalvageOrDamaged: gi.isSalvageOrDamaged,
+      registrationBanned: gi.registrationBanned,
+      category: gi.category,
+      categoryLabel: gi.categoryLabel,
+      originCountry: gi.originCountry,
+      originCountryName: gi.originCountryName,
+      cc: gi.cc,
+      co2: gi.co2,
+      co2Cycle: gi.co2Cycle,
+      fuel: gi.fuel,
+      body: gi.body,
+      seats: gi.seats,
+      gvwKg: gi.gvwKg,
+      euroLabel: gi.euroLabel,
+      listPriceEur: gi.listPriceEur,
+      listPriceSource: gi.listPriceSource,
+      extrasEur: gi.extrasEur,
+      ageDepPct: gi.ageDepPct,
+      kmDepPct: gi.kmDepPct,
+      taxableEur: gi.taxableEur,
+      effectiveRatePct: gi.effectiveRatePct,
+      registrationTaxEur: gi.registrationTaxEur,
+      envTaxEur: gi.envTaxEur,
+      shippingEur: gi.shippingEur,
+      adminFeesEur: gi.adminFeesEur,
+      roadTaxEur: gi.roadTaxEur,
+      totalLandedGreeceEur: gi.totalLandedGreeceEur,
+      vatRegime: gi.vatRegime,
+      vatRegimeLabel: gi.vatRegimeLabel,
+      regTaxRange: gi.regTaxRange,
+      landedRange: gi.landedRange,
+      listPriceRange: gi.listPriceRange,
+      extrasRange: gi.extrasRange
+        ? {
+            low: gi.extrasRange.low,
+            mid: gi.extrasRange.mid,
+            high: gi.extrasRange.high,
+            detectedItems: (gi.extrasRange.detectedItems || []).map((di) => ({ id: di.id, label: di.label, mid: di.mid })),
+          }
+        : undefined,
+    };
+    return { ...item, greekImport: slimGi };
+  });
 
   const bodyStyleSummary = wantedBodyStyle
     ? {
         requested: wantedBodyStyle,
-        confirmed: overallRanked.filter((x) => x.bodyStyleMatch === 'confirmed').length,
-        unconfirmed: overallRanked.filter((x) => x.bodyStyleMatch === 'unconfirmed').length,
+        confirmed: compactListings.filter((x) => x.bodyStyleMatch === 'confirmed').length,
+        unconfirmed: compactListings.filter((x) => x.bodyStyleMatch === 'unconfirmed').length,
       }
     : null;
 
@@ -6390,7 +6557,7 @@ export function computeAggregatePayload(query, results, t0) {
     lawVersion: LAW_VERSION,
     fxRatesAsOf,
     totalWallClockMs: Date.now() - t0,
-    totalListingsReturned: overallRanked.length,
+    totalListingsReturned: compactListings.length,
     dedupedCount,
     eu27StrictMode: true,
     nonEuFilteredCount,
@@ -6429,13 +6596,12 @@ export function computeAggregatePayload(query, results, t0) {
             sampleVins: vins.slice(0, 3),
             samplePlates: plates.slice(0, 3),
             error: r.error || null,
-            top3: r.top3,
           },
         ];
       })
     ),
-    bestOverallAcrossEuropeTop5: overallRanked.slice(0, 5),
-    listings: overallRanked,
+    bestOverallAcrossEuropeTop5: compactListings.slice(0, 5),
+    listings: compactListings,
   };
 }
 
@@ -6505,7 +6671,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v6-eu27-${PORTAL_CATALOG.length}-portals-auto-vin-sweep`,
+            build: `v6.1-eu27-${PORTAL_CATALOG.length}-portals-fast-sse-chromium`,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
             portalCount: PORTAL_CATALOG.length,
@@ -6515,11 +6681,11 @@ if (isMainModule && cliQuery) {
             nodeRssMb: Math.round(mem.rss / 1048576),
             nodeHeapUsedMb: Math.round(mem.heapUsed / 1048576),
             chromiumMemoryOptimization: {
-              architecture: isZeroChromium ? 'zero-chromium-native-worker-pool' : '4-tab-shared-worker-pool',
+              architecture: isZeroChromium ? 'zero-chromium-native-worker-pool' : '2-tab-cargr-chromium-pool',
               chromiumProcesses: isZeroChromium ? 0 : 1,
               chromiumRssMb: isZeroChromium ? 0 : 210,
-              v8MaxOldSpaceMb: 192,
-              physicalTabs: isZeroChromium ? 0 : 4,
+              v8MaxOldSpaceMb: 384,
+              physicalTabs: isZeroChromium ? 0 : 2,
               virtualPortals: PORTAL_CATALOG.length,
               rendererProcessLimit: isZeroChromium ? 0 : 2,
               idleAutoSleepMinutes: 5,
@@ -7272,6 +7438,47 @@ if (isMainModule && cliQuery) {
 
         const resultsByMarket = new Map();
         const stage2DoneSet = new Set();
+        let lastPartialEmitAt = 0;
+        let hasEmittedFirstData = false;
+        const PARTIAL_EMIT_MIN_INTERVAL_MS = 1800;
+
+        // Throttled SSE payload emitter: avoids serializing/sending 50-100MB of duplicate partialPayloads
+        // across 55 concurrent portals while keeping live progress instant (~180B ticks for empty/rapid portals).
+        const emitPortalUpdate = (r, stage, enrichingDetails) => {
+          if (clientClosed || streamEnded) return;
+          const list = r.listings || [];
+          const vinsCount = stage === 2 ? list.filter((x) => x.vin).length : 0;
+          const platesCount = stage === 2 ? list.filter((x) => x.licensePlate).length : 0;
+          const now = Date.now();
+          const hasData = list.length > 0;
+          const shouldIncludePayload =
+            hasData && (!hasEmittedFirstData || now - lastPartialEmitAt >= PARTIAL_EMIT_MIN_INTERVAL_MS);
+
+          let partial = null;
+          if (shouldIncludePayload) {
+            hasEmittedFirstData = true;
+            lastPartialEmitAt = now;
+            partial = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0);
+            if (enrichingDetails && partial.marketplaces[r.marketplace]) {
+              partial.marketplaces[r.marketplace].enrichingDetails = true;
+            }
+          }
+
+          sendEvent('portal', {
+            marketplace: r.marketplace,
+            stage,
+            enrichingDetails,
+            tookMs: r.tookMs,
+            count: r.count,
+            vinsExtracted: vinsCount,
+            platesExtracted: platesCount,
+            error: r.error || null,
+            completedPortals: stage2DoneSet.size,
+            stage1LoadedPortals: resultsByMarket.size,
+            totalPortals: entries.length,
+            partialPayload: partial,
+          });
+        };
 
         const allTasksPromise = Promise.all(
           entries.map(async (entry) => {
@@ -7279,55 +7486,21 @@ if (isMainModule && cliQuery) {
               onStage1: (stage1Res) => {
                 if (stage2DoneSet.has(entry.marketplace) || clientClosed || streamEnded) return;
                 resultsByMarket.set(entry.marketplace, stage1Res);
-                const partial = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0);
-                if (partial.marketplaces[entry.marketplace]) {
-                  partial.marketplaces[entry.marketplace].enrichingDetails = true;
-                }
-                sendEvent('portal', {
-                  marketplace: stage1Res.marketplace,
-                  stage: 1,
-                  enrichingDetails: true,
-                  tookMs: stage1Res.tookMs,
-                  count: stage1Res.count,
-                  vinsExtracted: 0,
-                  platesExtracted: 0,
-                  error: null,
-                  completedPortals: stage2DoneSet.size,
-                  stage1LoadedPortals: resultsByMarket.size,
-                  totalPortals: entries.length,
-                  partialPayload: partial,
-                });
+                emitPortalUpdate(stage1Res, 1, true);
               },
             });
 
             if (clientClosed || streamEnded) return;
             stage2DoneSet.add(r.marketplace);
             resultsByMarket.set(r.marketplace, r);
-            const partial = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0);
-            const list = r.listings || [];
-            const vins = list.map((x) => x.vin).filter(Boolean);
-            const plates = list.map((x) => x.licensePlate).filter(Boolean);
-            sendEvent('portal', {
-              marketplace: r.marketplace,
-              stage: 2,
-              enrichingDetails: false,
-              tookMs: r.tookMs,
-              count: r.count,
-              vinsExtracted: vins.length,
-              platesExtracted: plates.length,
-              error: r.error || null,
-              completedPortals: stage2DoneSet.size,
-              stage1LoadedPortals: resultsByMarket.size,
-              totalPortals: entries.length,
-              partialPayload: partial,
-            });
+            emitPortalUpdate(r, 2, false);
           })
         );
 
-        // Hard 22s overall SSE deadline so the UI can NEVER get stuck on a stalled portal
+        // Hard 19s overall SSE deadline so complete ALWAYS arrives cleanly well before client watchdog
         await Promise.race([
           allTasksPromise,
-          new Promise((r) => setTimeout(r, 22000)),
+          new Promise((r) => setTimeout(r, 19000)),
         ]);
 
         const finalPayload = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0);

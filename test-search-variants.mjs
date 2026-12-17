@@ -771,8 +771,9 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 portals (54 total, zero UK/CH/NO)', () => {
-  assert.equal(PORTAL_CATALOG.length, 54);
+test('PORTAL_CATALOG registers strictly EU-27 portals (55 total, zero UK/CH/NO, includes live xe.gr)', () => {
+  assert.equal(PORTAL_CATALOG.length, 55);
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'xe.gr' && p.country === 'GR'), 'Missing live Greek xe.gr portal');
   for (const p of PORTAL_CATALOG) {
     assert.ok(p.country === 'EU' || EU27_COUNTRY_CODES.has(p.country), `Non-EU portal country: ${p.id} (${p.country})`);
     assert.ok(!/\.(?:co\.uk|uk|ch|no)$/i.test(p.id), `Non-EU portal domain: ${p.id}`);
