@@ -95,6 +95,18 @@ function matchQuotaCodeCandidate(candidate) {
   return QUOTA_CODES[normalized] || null;
 }
 
+async function readJsonBody(req, maxBytes = 262144) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) throw new Error('Request body too large');
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  return raw ? JSON.parse(raw) : {};
+}
+
 function parseCookies(cookieHeader) {
   const out = {};
   if (!cookieHeader || typeof cookieHeader !== 'string') return out;
@@ -245,15 +257,53 @@ function computeDaysOnMarket(dateStr) {
 }
 
 /**
- * Splits a free-text car query like "ford mustang", "bmw i8", or "mercedes amg gt"
- * into normalized { raw, makeSlug, modelSlug, fullSlug, modelTokens }
+ * Trailing words that name a BODY STYLE rather than a model ("bmw i8 roadster", "huracan spyder").
+ * Portals have no model called "i8-roadster": AutoScout24 silently ignores the unknown slug and returns
+ * the whole site (175k cars), others return nothing. So these words are peeled off the model slug
+ * (portals get `bmw/i8`) and applied afterwards as a body-style filter instead.
  */
-function parseMakeModelQuery(query) {
-  const parts = String(query)
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+const BODY_STYLE_WORDS = new Map([
+  ['roadster', 'convertible'],
+  ['cabrio', 'convertible'],
+  ['cabriolet', 'convertible'],
+  ['convertible', 'convertible'],
+  ['spyder', 'convertible'],
+  ['spider', 'convertible'],
+  ['targa', 'convertible'],
+  ['coupe', 'coupe'],
+  ['coupé', 'coupe'],
+]);
+
+// \b is ASCII-only in JS, so use letter/digit look-arounds (needed for "coupé", "décapotable").
+const CONVERTIBLE_TEXT_RE =
+  /(?<![\p{L}\p{N}])(roadster|cabrio(?:let)?|convertible|spyder|spider|targa|descapotable|d[ée]capotable|decapotabile|kabriolet)(?![\p{L}\p{N}])/iu;
+const COUPE_TEXT_RE = /(?<![\p{L}\p{N}])coup[eé](?![\p{L}\p{N}])/iu;
+
+/**
+ * Reads the body style a listing states about itself: 'convertible' | 'coupe' | 'unknown'.
+ * Words only - deliberately NOT BMW type codes: sauto.cz lists "BMW i8, Coupe, Facelift" with VIN
+ * WBY2Z410..., so chassis codes do not separate i8 coupes from roadsters.
+ * `bodyStyleHint` is set when the portal itself filtered by body type (e.g. AutoScout24 body=2).
+ */
+export function classifyBodyStyle(item) {
+  if (!item) return 'unknown';
+  if (item.bodyStyleHint) return item.bodyStyleHint;
+  const text = [item.title, item.variant, item.bodyType, item.url].filter(Boolean).join(' ');
+  const isConvertible = CONVERTIBLE_TEXT_RE.test(text);
+  const isCoupe = COUPE_TEXT_RE.test(text);
+  if (isConvertible && !isCoupe) return 'convertible';
+  if (isCoupe && !isConvertible) return 'coupe';
+  return 'unknown'; // no statement, or both words present (e.g. "Coupe / Roadster" spec headers)
+}
+
+/**
+ * Splits a free-text car query like "ford mustang", "bmw i8", or "mercedes amg gt"
+ * into normalized { raw, makeSlug, modelSlug, fullSlug, modelTokens, bodyStyle, rawWithoutBodyStyle }.
+ * "bmw i8 roadster" -> modelSlug 'i8', bodyStyle 'convertible'.
+ */
+export function parseMakeModelQuery(query) {
+  const rawTokens = String(query).trim().split(/\s+/).filter(Boolean);
+  const parts = rawTokens.map((t) => t.toLowerCase());
 
   let makeSlug = parts[0] || 'bmw';
   let rest = parts.slice(1);
@@ -273,13 +323,28 @@ function parseMakeModelQuery(query) {
     makeSlug = 'volkswagen';
   }
 
-  const modelSlug = rest.join('-') || '';
+  // Peel trailing body-style words off the model, but never the only remaining model token
+  // ("alfa romeo spider" keeps `spider` as the model name).
+  let bodyStyle = null;
+  const modelParts = [...rest];
+  while (modelParts.length > 1) {
+    const last = modelParts[modelParts.length - 1];
+    if (!BODY_STYLE_WORDS.has(last)) break;
+    bodyStyle = BODY_STYLE_WORDS.get(last);
+    modelParts.pop();
+  }
+  const peeled = rest.length - modelParts.length;
+
+  const modelSlug = modelParts.join('-') || '';
   return {
     raw: String(query).trim(),
     makeSlug,
     modelSlug,
     fullSlug: [makeSlug, modelSlug].filter(Boolean).join('-'),
-    modelTokens: rest.filter((t) => t.length >= 2),
+    modelTokens: modelParts.filter((t) => t.length >= 2),
+    bodyStyle,
+    // Query text with the body-style word removed (what the ad itself must say to count as that style).
+    rawWithoutBodyStyle: peeled > 0 ? rawTokens.slice(0, rawTokens.length - peeled).join(' ') : String(query).trim(),
   };
 }
 
@@ -288,7 +353,7 @@ function parseMakeModelQuery(query) {
  * spare parts / lease installments (< €3,500), and unrelated vehicles that only mention
  * the model name in the dealer description.
  */
-function isRelevantVehicleListing(item, query) {
+export function isRelevantVehicleListing(item, query) {
   if (!item || typeof item.priceEur !== 'number' || item.priceEur < 3500) {
     return false;
   }
@@ -304,7 +369,13 @@ function isRelevantVehicleListing(item, query) {
   if (!/mach/i.test(query) && /mach[\s-]*e\b/i.test(haystack)) {
     return false;
   }
-  const { makeSlug, modelTokens } = parseMakeModelQuery(query);
+  const { makeSlug, modelTokens, bodyStyle: wantedBodyStyle } = parseMakeModelQuery(query);
+  // Explicit body-style mismatch ("roadster" search, ad says "Coupe") is dropped. Ads that state NO body
+  // style are kept (43% of i8 ads do not say) and are ranked/labelled as unconfirmed instead of hidden.
+  if (wantedBodyStyle) {
+    const style = classifyBodyStyle(item);
+    if (style !== 'unknown' && style !== wantedBodyStyle) return false;
+  }
   const makeCheckToken = makeSlug.split('-')[0];
   if (makeCheckToken && makeCheckToken.length >= 3 && !haystack.includes(makeCheckToken)) {
     // Allow if primary model token is very distinctive (e.g. i8, mustang)
@@ -458,13 +529,36 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 6) {
   }
 }
 
+/**
+ * (Re)computes the Greek import cost of one listing for a given search query, and tags its body-style match.
+ * Body-style match for queries like "bmw i8 roadster": 'confirmed' = the ad says so (or the portal's own body
+ * filter guaranteed it); 'unconfirmed' = the ad states no body style at all.
+ */
+export function recalculateGreekImport(item, query = '') {
+  const { bodyStyle: wantedBodyStyle, rawWithoutBodyStyle } = parseMakeModelQuery(query || '');
+  if (wantedBodyStyle) {
+    item.bodyStyle = classifyBodyStyle(item);
+    item.bodyStyleMatch = item.bodyStyle === wantedBodyStyle ? 'confirmed' : 'unconfirmed';
+  }
+  // calculateGreekImport reads the QUERY text too, so a "roadster" query would otherwise price every result as a
+  // roadster (higher list price / CO2), coupes included. Only confirmed ads inherit the query's body style;
+  // the rest are priced from what their own ad says.
+  const calcQuery = wantedBodyStyle && item.bodyStyleMatch !== 'confirmed' ? rawWithoutBodyStyle : query;
+  item.greekImport = calculateGreekImport(item, calcQuery);
+  item.landedGreeceEur = item.greekImport?.totalLandedGreeceEur ?? item.priceEur;
+  item._needsImportRecalc = false;
+  return item;
+}
+
 export function scoreAndRankListings(listings, query = '') {
   const currentYear = new Date().getFullYear();
+  const { bodyStyle: wantedBodyStyle } = parseMakeModelQuery(query || '');
   for (const item of listings) {
     if (!item.greekImport || item._needsImportRecalc) {
-      item.greekImport = calculateGreekImport(item, query);
-      item.landedGreeceEur = item.greekImport?.totalLandedGreeceEur ?? item.priceEur;
-      item._needsImportRecalc = false;
+      recalculateGreekImport(item, query);
+    } else if (wantedBodyStyle) {
+      item.bodyStyle = classifyBodyStyle(item);
+      item.bodyStyleMatch = item.bodyStyle === wantedBodyStyle ? 'confirmed' : 'unconfirmed';
     }
   }
 
@@ -521,7 +615,11 @@ export function scoreAndRankListings(listings, query = '') {
     item.valueScore = Math.round((priceScore + kmScore + yearScore + bonus) * 10) / 10;
   }
 
-  return [...listings].sort((a, b) => (b.valueScore ?? 0) - (a.valueScore ?? 0));
+  // Ads confirmed as the requested body style come first; valueScore keeps its meaning and orders within each group.
+  const bodyRank = (x) => (x.bodyStyleMatch === 'confirmed' ? 1 : 0);
+  return [...listings].sort(
+    (a, b) => bodyRank(b) - bodyRank(a) || (b.valueScore ?? 0) - (a.valueScore ?? 0)
+  );
 }
 
 const _nativeNodeFetch = globalThis.fetch.bind(globalThis);
@@ -885,6 +983,8 @@ export async function ensureWarmSessions(forceRestart = false) {
 }
 
 let carGrSnapshotPool = null;
+// Date cargr-snapshot.json was captured (git: commit 256f354, 2026-10-17). Override if the file is refreshed.
+const CARGR_SNAPSHOT_AS_OF = process.env.CARGR_SNAPSHOT_AS_OF || '2026-10-17';
 function getCarGrSnapshotListings(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   if (!carGrSnapshotPool) {
     try {
@@ -895,7 +995,16 @@ function getCarGrSnapshotListings(query, { minYear = '', maxPrice = '', maxKm = 
     }
   }
   let matched = carGrSnapshotPool
-    .map((x) => ({ ...x, marketplace: 'car.gr', country: 'GR' }))
+    .map((x) => ({
+      ...x,
+      marketplace: 'car.gr',
+      country: 'GR',
+      // Frozen file, not live data: label it so the UI/benchmark never presents it as current inventory,
+      // and recompute the age (the stored daysOnMarket was frozen at capture time).
+      isSnapshot: true,
+      snapshotAsOf: CARGR_SNAPSHOT_AS_OF,
+      daysOnMarket: x.firstListedDate ? computeDaysOnMarket(x.firstListedDate) : x.daysOnMarket ?? null,
+    }))
     .filter((x) => isRelevantVehicleListing(x, query));
   if (minYear) matched = matched.filter((x) => !x.year || x.year >= Number(minYear));
   if (maxPrice) matched = matched.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
@@ -907,9 +1016,12 @@ async function fetchAs24PageForFallback(
   query,
   { marketplace, defaultCountry = 'EU', cy = '', page = 1, sort = 'standard', minYear = '', maxPrice = '', maxKm = '' } = {}
 ) {
-  const { makeSlug, modelSlug } = parseMakeModelQuery(query);
+  const { makeSlug, modelSlug, bodyStyle } = parseMakeModelQuery(query);
   if (!makeSlug) return [];
   const sp = new URLSearchParams({ sort, desc: sort === 'age' ? '1' : '0', atype: 'C', page: String(page) });
+  // AutoScout24 body=2 is its "Convertible" filter (verified: bmw/i8 -> 37 results, all roadsters).
+  // body=3 (coupe) is NOT clean (1 roadster in the first 20), so coupes are filtered by ad text instead.
+  if (bodyStyle === 'convertible') sp.set('body', '2');
   if (cy) sp.set('cy', cy);
   if (minYear) sp.set('fregfrom', String(minYear));
   if (maxPrice) sp.set('priceto', String(maxPrice));
@@ -933,6 +1045,7 @@ async function fetchAs24PageForFallback(
         const priceEur = x.price?.priceRaw ?? parseDigits(x.price?.priceFormatted);
         return {
           marketplace,
+          ...(bodyStyle === 'convertible' ? { bodyStyleHint: 'convertible' } : {}),
           country: x.location?.countryCode || defaultCountry,
           id: `${marketplace.slice(0, 3)}-${x.id}`,
           title: `${x.vehicle?.make || ''} ${x.vehicle?.model || ''} ${x.vehicle?.modelVersionInput || x.vehicle?.variant || ''}`.trim(),
@@ -1164,10 +1277,12 @@ export async function searchAutoScout24(
 ) {
   const t0 = Date.now();
   await ensureWarmSessions();
-  const { makeSlug, modelSlug } = parseMakeModelQuery(query);
+  const { makeSlug, modelSlug, bodyStyle } = parseMakeModelQuery(query);
+  // body=2 = AutoScout24's "Convertible" filter (verified clean: bmw/i8 -> 37 results, all roadsters).
+  const bodyParam = bodyStyle === 'convertible' ? '2' : '';
 
   const rawResult = await warmPages.autoscout24.evaluate(
-    async ({ buildId, make, model, minY, maxP, maxM }) => {
+    async ({ buildId, make, model, minY, maxP, maxM, bodyParam }) => {
       const sp = new URLSearchParams({
         sort: 'standard',
         desc: '0',
@@ -1177,6 +1292,7 @@ export async function searchAutoScout24(
       if (minY) sp.set('fregfrom', String(minY));
       if (maxP) sp.set('priceto', String(maxP));
       if (maxM) sp.set('kmto', String(maxM));
+      if (bodyParam) sp.set('body', bodyParam);
 
       if (buildId) {
         const jsonUrl = `https://www.autoscout24.com/_next/data/${buildId}/lst/${make}/${model}.json?${sp.toString()}&make=${make}&model=${model}`;
@@ -1199,10 +1315,23 @@ export async function searchAutoScout24(
       const html = await rHtml.text();
       const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
       const nd = m ? JSON.parse(m[1]) : {};
+      const totalResults = nd?.props?.pageProps?.numberOfResults || 0;
+      let pageListings = nd?.props?.pageProps?.listings || [];
+      // A body-filtered search is narrow (e.g. 37 roadsters), so a second page is worth the extra request.
+      if (bodyParam && pageListings.length >= 20 && totalResults > pageListings.length) {
+        try {
+          const r2 = await fetch(`${htmlUrl}&page=2`);
+          if (r2.ok) {
+            const m2 = (await r2.text()).match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+            const more = m2 ? JSON.parse(m2[1])?.props?.pageProps?.listings || [] : [];
+            pageListings = pageListings.concat(more);
+          }
+        } catch {}
+      }
       return {
         mode: 'html-next-data',
-        totalResults: nd?.props?.pageProps?.numberOfResults || 0,
-        listings: nd?.props?.pageProps?.listings || [],
+        totalResults,
+        listings: pageListings,
       };
     },
     {
@@ -1212,6 +1341,7 @@ export async function searchAutoScout24(
       minY: minYear,
       maxP: maxPrice,
       maxM: maxKm,
+      bodyParam,
     }
   );
 
@@ -1233,6 +1363,7 @@ export async function searchAutoScout24(
 
       return {
         marketplace: 'autoscout24.com',
+        ...(bodyParam ? { bodyStyleHint: 'convertible' } : {}),
         country: x.location?.countryCode || 'EU',
         id: x.id,
         title: `${x.vehicle?.make || ''} ${x.vehicle?.model || ''} ${x.vehicle?.modelVersionInput || x.vehicle?.variant || ''}`.trim(),
@@ -2229,6 +2360,7 @@ async function searchOlxMotorsPortal({
         id: String(node.id),
         title: node.title || 'Vehicle',
         variant: node.shortDescription || pMap.version || null,
+        bodyType: pMap.body_type || null,
         year: parseYear(pMap.year),
         registration: pMap.year || null,
         priceEur,
@@ -2276,6 +2408,10 @@ async function searchOlxMotorsPortal({
       item.vin = detail.vin;
       item.decodedVin = detail.decodedVin;
       item._needsImportRecalc = true;
+    } else if (detail.vinHiddenByPortal) {
+      // The ad HAS a VIN (has_vin=1) but OLX now only reveals it after a captcha ("Wyświetl VIN").
+      // Surface that honestly instead of showing nothing; the user can open the ad and add the VIN by hand.
+      item.vinHiddenByPortal = true;
     }
     if (detail.registration) {
       item.registration = detail.registration;
@@ -2581,10 +2717,14 @@ export async function searchAutobazarEu(
     async ({ make, model }) => {
       const pathSlug = model ? `${make}/${model}/` : `${make}/`;
       const url = `https://www.autobazar.eu/vysledky/osobne-vozidla/${pathSlug}`;
+      // 7s (was 3.8s): the same call took ~4.1s from Zeabur even when it succeeded, so 3.8s aborted it at random.
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3800);
+      const timer = setTimeout(() => ctrl.abort(), 7000);
       const r = await fetch(url, { signal: ctrl.signal });
       clearTimeout(timer);
+      // 404 = autobazar has no category page for this model (e.g. /bmw/i8/): that means "no listings",
+      // not a failure, so do not report it as a portal error.
+      if (r.status === 404) return { data: [], noModelPage: true };
       if (!r.ok) return { errorStatus: r.status };
       const html = await r.text();
       const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
@@ -2767,6 +2907,27 @@ export async function searchCochesCom(
  * Unified Search across one or ALL 15 European marketplaces concurrently,
  * computing Greek Customs & Landed Price (ν. 5222/2025 + ν. 5313/2026) on every listing.
  */
+// Portals that have exposed a VIN at some point. If one of them returns a healthy number of ads but zero VINs
+// (and none flagged "hidden by portal"), the portal probably changed its payload again: that is exactly how
+// the OLX-group VIN removal went unnoticed, so make it loud in the runtime logs.
+const VIN_CAPABLE_PORTALS = new Set(['sauto.cz', 'autobazar.eu', 'otomoto.pl', 'autovit.ro', 'standvirtual.com', 'coches.com']);
+
+function logPortalVinHealth(r, fallbackName) {
+  const name = r?.marketplace || fallbackName;
+  const list = r?.listings || [];
+  const vins = list.filter((x) => x.vin).length;
+  const hidden = list.filter((x) => x.vinHiddenByPortal && !x.vin).length;
+  const vinCapable = VIN_CAPABLE_PORTALS.has(name);
+  if (!r?.error && !vinCapable) return;
+  const suspicious = !r?.error && vinCapable && list.length >= 5 && vins === 0 && hidden === 0;
+  const level = r?.error ? 'ERROR' : suspicious ? 'WARN' : 'ok';
+  console.log(
+    `[portal-health] ${level} ${name}: ${list.length} ads, ${vins} VINs, ${hidden} hidden-by-portal` +
+      (r?.error ? `, error="${r.error}"` : '') +
+      (suspicious ? ' <- VIN extraction may be broken (portal payload changed?)' : '')
+  );
+}
+
 export function getActiveMarketplaceTasks(query, options = {}) {
   const source = (options.source || 'all').toLowerCase();
   const entries = [];
@@ -2776,14 +2937,21 @@ export function getActiveMarketplaceTasks(query, options = {}) {
       entries.push({
         marketplace: marketName,
         run: (extraOpts = {}) =>
-          fn(query, { ...options, ...extraOpts }).catch((e) => ({
-            marketplace: marketName,
-            tookMs: 0,
-            error: e.message,
-            count: 0,
-            top3: [],
-            listings: [],
-          })),
+          fn(query, { ...options, ...extraOpts })
+            .catch((e) => ({
+              marketplace: marketName,
+              tookMs: 0,
+              error: e.message,
+              count: 0,
+              top3: [],
+              listings: [],
+            }))
+            .then((r) => {
+              try {
+                logPortalVinHealth(r, marketName);
+              } catch {}
+              return r;
+            }),
       });
     }
   };
@@ -2807,6 +2975,49 @@ export function getActiveMarketplaceTasks(query, options = {}) {
   return entries;
 }
 
+/**
+ * Foreign-vs-Greek arbitrage fields for ONE listing (B2B netto, savings vs the Greek floor/median).
+ * Shared by the search payload and the "add VIN by hand" endpoint so both produce identical numbers.
+ */
+export function applyArbitrageFields(item, grFloor, grMedian, isGr = false) {
+  const landed = item.landedGreeceEur ?? item.priceEur;
+  const cCode = (item.greekImport?.originCountry || item.country || 'DE').toUpperCase();
+  const cCfg = COUNTRY_CONFIG[cCode] || COUNTRY_CONFIG.DE;
+  const foreignVatRate = cCfg?.vat ?? 0.19;
+  item.foreignVatRatePct = Math.round(foreignVatRate * 1000) / 10;
+
+  if (!isGr && typeof item.priceEur === 'number' && item.priceEur > 1000) {
+    if (item.vatDeductible) {
+      const nettoAsk = Math.round(item.priceEur / (1 + foreignVatRate));
+      const fixedTransitAndCustoms =
+        (item.greekImport?.registrationTaxEur || 0) +
+        (item.greekImport?.shippingEur || 1200) +
+        (item.greekImport?.adminFeesEur || 600) +
+        (item.greekImport?.roadTaxEur || 0);
+      const grVat24 = Math.round((nettoAsk + (item.greekImport?.shippingEur || 1200)) * 0.24);
+      item.nettoPurchaseEur = nettoAsk;
+      item.b2bNettoCashLandedEur = nettoAsk + fixedTransitAndCustoms;
+      item.b2bGrossWithGrVatLandedEur = nettoAsk + fixedTransitAndCustoms + grVat24;
+      item.b2bSavingsVsGrFloorEur = grFloor ? Math.round(grFloor - item.b2bNettoCashLandedEur) : null;
+    } else {
+      item.nettoPurchaseEur = item.priceEur;
+      item.b2bNettoCashLandedEur = landed;
+      item.b2bGrossWithGrVatLandedEur = landed;
+      item.b2bSavingsVsGrFloorEur = grFloor ? Math.round(grFloor - landed) : null;
+    }
+    item.savingsVsGrFloorEur = grFloor ? Math.round(grFloor - landed) : null;
+    item.savingsVsGrMedianEur = grMedian ? Math.round(grMedian - landed) : null;
+  } else {
+    item.nettoPurchaseEur = item.priceEur;
+    item.b2bNettoCashLandedEur = landed;
+    item.b2bGrossWithGrVatLandedEur = landed;
+    item.b2bSavingsVsGrFloorEur = null;
+    item.savingsVsGrFloorEur = null;
+    item.savingsVsGrMedianEur = null;
+  }
+  return item;
+}
+
 export function computeAggregatePayload(query, results, t0) {
   const combinedListings = results.flatMap((r) => r.listings || []);
   const overallRanked = scoreAndRankListings(combinedListings, query);
@@ -2822,8 +3033,13 @@ export function computeAggregatePayload(query, results, t0) {
     .filter((p) => typeof p === 'number' && p > 1000)
     .sort((a, b) => a - b);
 
-  const grDomesticPrices = overallRanked
-    .filter((x) => x.country === 'GR' || x.marketplace === 'car.gr')
+  const { bodyStyle: wantedBodyStyle } = parseMakeModelQuery(query || '');
+  const isGreekItem = (x) => x.country === 'GR' || x.marketplace === 'car.gr' || x.greekImport?.isDomesticGreek;
+  const grItems = overallRanked.filter((x) => x.country === 'GR' || x.marketplace === 'car.gr');
+  // The Greek floor is the yardstick for every "savings vs Greece" figure. For a body-style search it may only
+  // come from Greek ads CONFIRMED as that style, otherwise a roadster search is benchmarked against coupe prices.
+  const grBenchItems = wantedBodyStyle ? grItems.filter((x) => x.bodyStyleMatch === 'confirmed') : grItems;
+  const grDomesticPrices = grBenchItems
     .map((x) => x.priceEur)
     .filter((p) => typeof p === 'number' && p > 1000)
     .sort((a, b) => a - b);
@@ -2833,50 +3049,46 @@ export function computeAggregatePayload(query, results, t0) {
     ? grDomesticPrices[Math.floor(grDomesticPrices.length / 2)]
     : null;
 
-  for (const item of overallRanked) {
-    const isGr = item.country === 'GR' || item.marketplace === 'car.gr' || item.greekImport?.isDomesticGreek;
-    const landed = item.landedGreeceEur ?? item.priceEur;
-    const cCode = (item.greekImport?.originCountry || item.country || 'DE').toUpperCase();
-    const cCfg = COUNTRY_CONFIG[cCode] || COUNTRY_CONFIG.DE;
-    const foreignVatRate = cCfg?.vat ?? 0.19;
-    item.foreignVatRatePct = Math.round(foreignVatRate * 1000) / 10;
-
-    if (!isGr && typeof item.priceEur === 'number' && item.priceEur > 1000) {
-      if (item.vatDeductible) {
-        const nettoAsk = Math.round(item.priceEur / (1 + foreignVatRate));
-        const fixedTransitAndCustoms =
-          (item.greekImport?.registrationTaxEur || 0) +
-          (item.greekImport?.shippingEur || 1200) +
-          (item.greekImport?.adminFeesEur || 600) +
-          (item.greekImport?.roadTaxEur || 0);
-        const grVat24 = Math.round((nettoAsk + (item.greekImport?.shippingEur || 1200)) * 0.24);
-        item.nettoPurchaseEur = nettoAsk;
-        item.b2bNettoCashLandedEur = nettoAsk + fixedTransitAndCustoms;
-        item.b2bGrossWithGrVatLandedEur = nettoAsk + fixedTransitAndCustoms + grVat24;
-        item.b2bSavingsVsGrFloorEur = grFloor ? Math.round(grFloor - item.b2bNettoCashLandedEur) : null;
-      } else {
-        item.nettoPurchaseEur = item.priceEur;
-        item.b2bNettoCashLandedEur = landed;
-        item.b2bGrossWithGrVatLandedEur = landed;
-        item.b2bSavingsVsGrFloorEur = grFloor ? Math.round(grFloor - landed) : null;
-      }
-      item.savingsVsGrFloorEur = grFloor ? Math.round(grFloor - landed) : null;
-      item.savingsVsGrMedianEur = grMedian ? Math.round(grMedian - landed) : null;
-    } else {
-      item.nettoPurchaseEur = item.priceEur;
-      item.b2bNettoCashLandedEur = landed;
-      item.b2bGrossWithGrVatLandedEur = landed;
-      item.b2bSavingsVsGrFloorEur = null;
-      item.savingsVsGrFloorEur = null;
-      item.savingsVsGrMedianEur = null;
-    }
+  const grSnapshotItems = grItems.filter((x) => x.isSnapshot);
+  const styleLabel = wantedBodyStyle === 'convertible' ? 'roadster / convertible' : wantedBodyStyle;
+  const grBenchmarkNotes = [];
+  if (wantedBodyStyle && grItems.length > 0 && grDomesticPrices.length === 0) {
+    grBenchmarkNotes.push(
+      `No Greek ad is confirmed as a ${styleLabel} (${grItems.length} Greek ad(s) found are other body styles or do not state it), so savings vs the Greek market are not shown.`
+    );
   }
+  if (grSnapshotItems.length > 0) {
+    grBenchmarkNotes.push(
+      `Greek car.gr prices are a saved snapshot from ${grSnapshotItems[0].snapshotAsOf}, not live listings (the live car.gr API refuses datacenter traffic).`
+    );
+  }
+  const grBenchmark = {
+    source: grItems.length === 0 ? 'none' : grSnapshotItems.length > 0 ? 'snapshot' : 'live',
+    snapshotAsOf: grSnapshotItems[0]?.snapshotAsOf ?? null,
+    listingsConsidered: grDomesticPrices.length,
+    bodyStyleRequested: wantedBodyStyle,
+    note: grBenchmarkNotes.join(' ') || null,
+  };
+
+  for (const item of overallRanked) {
+    applyArbitrageFields(item, grFloor, grMedian, isGreekItem(item));
+  }
+
+  const bodyStyleSummary = wantedBodyStyle
+    ? {
+        requested: wantedBodyStyle,
+        confirmed: overallRanked.filter((x) => x.bodyStyleMatch === 'confirmed').length,
+        unconfirmed: overallRanked.filter((x) => x.bodyStyleMatch === 'unconfirmed').length,
+      }
+    : null;
 
   return {
     query,
     lawVersion: LAW_VERSION,
     totalWallClockMs: Date.now() - t0,
     totalListingsReturned: overallRanked.length,
+    bodyStyleRequested: wantedBodyStyle,
+    bodyStyleSummary,
     stats: {
       lowestPriceEur: validPrices[0] ?? null,
       medianPriceEur: validPrices.length ? validPrices[Math.floor(validPrices.length / 2)] : null,
@@ -2884,12 +3096,14 @@ export function computeAggregatePayload(query, results, t0) {
       medianLandedGreeceEur: validLanded.length ? validLanded[Math.floor(validLanded.length / 2)] : null,
       lowestDomesticGrEur: grFloor,
       medianDomesticGrEur: grMedian,
+      grBenchmark,
     },
     marketplaces: Object.fromEntries(
       results.map((r) => {
         const list = r.listings || [];
         const vins = list.map((x) => x.vin).filter(Boolean);
         const maskedVins = list.map((x) => x.vinMaskedBySeller).filter(Boolean);
+        const hiddenVins = list.filter((x) => x.vinHiddenByPortal && !x.vin);
         const plates = list.map((x) => x.licensePlate).filter(Boolean);
         return [
           r.marketplace,
@@ -2898,6 +3112,7 @@ export function computeAggregatePayload(query, results, t0) {
             count: r.count,
             vinsExtracted: vins.length,
             maskedVinsCount: maskedVins.length,
+            vinsHiddenByPortalCount: hiddenVins.length,
             platesExtracted: plates.length,
             sampleVins: vins.slice(0, 3),
             samplePlates: plates.slice(0, 3),
@@ -3159,6 +3374,79 @@ if (isMainModule && cliQuery) {
         });
         res.writeHead(dossier.ok ? 200 : 400);
         res.end(JSON.stringify(dossier, null, 2));
+        return;
+      }
+
+      // Attach a VIN the user read off the portal / seller to ONE listing and re-price it as a verified car.
+      // Stateless: the client sends the listing back, so nothing is stored on the server.
+      // POST { item, vin, query, grFloorEur?, grMedianEur? } -> { ok, item, warnings[] }
+      if (reqUrl.pathname === '/api/apply-vin') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method !== 'POST') {
+          res.writeHead(405);
+          res.end(JSON.stringify({ ok: false, error: 'Use POST with a JSON body: { item, vin, query }.' }));
+          return;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req, 1048576);
+        } catch (err) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ ok: false, error: `Bad request body: ${err.message}` }));
+          return;
+        }
+        const cleaned = cleanVin(body?.vin);
+        if (!cleaned) {
+          res.writeHead(400);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'That is not a valid VIN: it must be exactly 17 letters/digits and never contain I, O or Q.',
+            })
+          );
+          return;
+        }
+        if (!body.item || typeof body.item !== 'object' || Array.isArray(body.item)) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ ok: false, error: 'Missing listing object ("item").' }));
+          return;
+        }
+
+        const item = JSON.parse(JSON.stringify(body.item));
+        const keepValueScore = item.valueScore;
+        item.vin = cleaned;
+        item.vinManual = true;
+        item.vinHiddenByPortal = false;
+        item.vinMaskedBySeller = null;
+        item.decodedVin = await decodeVin(cleaned, item.year, { fastLocal: true });
+
+        const warnings = [];
+        const dv = item.decodedVin;
+        if (dv?.ok) {
+          const titleLc = `${item.title || ''} ${item.variant || ''}`.toLowerCase();
+          const makeWord = String(dv.make || '').toLowerCase().split(/[\s-]+/)[0];
+          if (makeWord && makeWord.length > 2 && !titleLc.includes(makeWord)) {
+            warnings.push(
+              `The VIN decodes to ${dv.make || 'a different make'}, but the ad title says "${item.title || '?'}". Double-check you copied the VIN from this ad.`
+            );
+          }
+          if (dv.checkInfo?.isSyntheticOrMasked) {
+            warnings.push(`This VIN looks synthetic or masked: ${dv.checkInfo.syntheticReason}`);
+          }
+        }
+
+        const query = typeof body.query === 'string' ? body.query : '';
+        item._needsImportRecalc = true;
+        recalculateGreekImport(item, query);
+        const grFloor = Number.isFinite(Number(body.grFloorEur)) && Number(body.grFloorEur) > 0 ? Number(body.grFloorEur) : null;
+        const grMedian = Number.isFinite(Number(body.grMedianEur)) && Number(body.grMedianEur) > 0 ? Number(body.grMedianEur) : null;
+        const isGr = item.country === 'GR' || item.marketplace === 'car.gr' || item.greekImport?.isDomesticGreek;
+        applyArbitrageFields(item, grFloor, grMedian, !!isGr);
+        // valueScore is relative to the whole result list, which this endpoint does not see: keep the original.
+        item.valueScore = keepValueScore;
+
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, item, warnings }));
         return;
       }
 

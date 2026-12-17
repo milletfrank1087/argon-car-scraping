@@ -150,8 +150,15 @@ export async function parseOlxAdvertDetail(advert) {
 
   const decodedVin = vin ? await decodeVin(vin, year, { fastLocal: true }) : null;
 
+  // OLX Group removed the encrypted `vin` value from the page payload (verified Dec 2026 on otomoto.pl,
+  // autovit.ro, standvirtual.com): ads now ship only `has_vin` / `with_vin` flags and reveal the VIN
+  // behind a captcha ("Wyświetl VIN"). Report that the VIN exists but is gated; never try to defeat the captcha.
+  const portalSaysHasVin = [pd.has_vin, pd.with_vin].some((p) => p?.values?.[0]?.value === '1');
+  const vinHiddenByPortal = !vin && portalSaysHasVin;
+
   return {
     vin,
+    vinHiddenByPortal,
     decodedVin,
     registration,
     registrationFullDate,
@@ -1097,6 +1104,7 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
   const vinCandidates = new Set();
   let nextAdvert = null;
   let decryptedOlxVin = null;
+  let olxVinHiddenByPortal = false;
   let decryptedOlxRegDate = null;
   let decryptedOlxPlate = null;
   const nextOptionIds = new Set();
@@ -1122,6 +1130,9 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
           vinCandidates.add(cleaned);
         }
       }
+      // OLX Group no longer ships the encrypted VIN, only has_vin / with_vin flags (VIN is captcha-gated).
+      olxVinHiddenByPortal =
+        !decryptedOlxVin && [pd.has_vin, pd.with_vin].some((p) => p?.values?.[0]?.value === '1');
       const rawDateReg = pd.date_registration?.values?.[0]?.value;
       if (rawDateReg && adId) {
         decryptedOlxRegDate = await decryptOlxField(rawDateReg, adId);
@@ -1456,6 +1467,7 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
     pageTitle: nextAdvert?.title || sautoDetail?.title || pageTitle || null,
     vinFound: Boolean(foundVin),
     vin: foundVin,
+    vinHiddenByPortal: !foundVin && olxVinHiddenByPortal,
     decodedVin,
     vinPortalNote: decryptedOlxVin
       ? `Decrypted protected 17-character VIN (${foundVin}) + First Registration (${decryptedOlxRegDate || registration || '—'})${decryptedOlxPlate ? ` + Plate (${decryptedOlxPlate})` : ''} from OLX/Otomoto AES-256-GCM payload ("Wyświetl VIN").`
@@ -1463,7 +1475,9 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
         ? `Extracted 17-character VIN (${foundVin}) + First Registration (${sautoDetail.registrationFullDate || registration || '—'}) from Sauto.cz JSON API (/api/v1/items).`
         : foundVin
           ? `Extracted 17-character VIN (${foundVin}) directly from listing page.`
-          : rdwDetail
+          : olxVinHiddenByPortal
+            ? 'This ad HAS a VIN (the portal flags has_vin=1), but OLX/Otomoto/Autovit/Standvirtual now reveal it only after a captcha ("Wyświetl VIN" / "Vezi VIN-ul"), so it cannot be read automatically. Open the ad, reveal the VIN yourself and enter it above (or use "Add VIN" on the card) to unlock the exact customs valuation.'
+            : rdwDetail
             ? `Marktplaats.nl / Dutch RDW privacy rules omit the 17-char VIN publicly, but verified Dutch Kenteken (${rdwDetail.licensePlate}) via opendata.rdw.nl -> Exact 1st Reg: ${rdwDetail.registrationFullDate || registration} • Catalog Price: €${(rdwDetail.rdwCatalogPriceEur || 0).toLocaleString('en-US')}.`
             : 'Portal omits or masks the 17-character VIN on public pages (standard policy on DE/AT/IT/BE/ES/GR portals); request the Zulassungsbescheinigung Teil I / CoC or enter the VIN manually above to decode the exact factory build sheet.',
     extractedSpecs: {

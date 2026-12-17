@@ -898,6 +898,21 @@
       flex-wrap: wrap;
     }
 
+    /* Plain-language caveats under the KPI ribbon (body-style matching, stale Greek benchmark) */
+    .search-notice {
+      display: none;
+      margin: 0 0 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #92400E;
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      border-radius: 6px;
+    }
+    .search-notice.visible { display: block; }
+    .search-notice div + div { margin-top: 3px; }
+
     /* Clean 4-Column KPI Ribbon */
     .ledger-bar {
       display: grid;
@@ -2826,6 +2841,10 @@
             <span>VAT Deductible</span>
             <span class="portal-count" id="qfVatCount">0</span>
           </button>
+          <button type="button" class="portal-pill" id="qfBodyConfirmed" onclick="toggleQuickFilter('bodyConfirmedOnly')" style="display:none;" title="Hide ads that do not state the body style you searched for">
+            <span id="qfBodyConfirmedLabel">Confirmed body style</span>
+            <span class="portal-count" id="qfBodyConfirmedCount">0</span>
+          </button>
           <button type="button" class="portal-pill" id="qfShortlistOnly" onclick="toggleQuickFilter('shortlistOnly')">
             <span>Saved</span>
             <span class="portal-count" id="qfShortlistCount">0</span>
@@ -2865,6 +2884,8 @@
           <div class="stream-fill" id="streamProgressFill"></div>
         </div>
       </div>
+
+      <div class="search-notice" id="searchNotice" role="status"></div>
 
       <nav class="portal-tape" id="marketPills" aria-label="Marketplace filter"></nav>
       <section class="results-grid" id="resultsGrid"></section>
@@ -3242,7 +3263,7 @@
 
     let activeEventSource = null;
     let pendingPortalsSet = new Set();
-    let quickFilters = { vinOnly: false, arbOnly: false, vatOnly: false, shortlistOnly: false };
+    let quickFilters = { vinOnly: false, arbOnly: false, vatOnly: false, shortlistOnly: false, bodyConfirmedOnly: false };
     let savedShortlistMap = {};
     try {
       savedShortlistMap = JSON.parse(localStorage.getItem('argon_saved_shortlist_v1') || '{}');
@@ -3279,8 +3300,113 @@
       document.getElementById('qfArbOnly')?.classList.toggle('active', quickFilters.arbOnly);
       document.getElementById('qfVatOnly')?.classList.toggle('active', quickFilters.vatOnly);
       document.getElementById('qfShortlistOnly')?.classList.toggle('active', quickFilters.shortlistOnly);
+      document.getElementById('qfBodyConfirmed')?.classList.toggle('active', quickFilters.bodyConfirmedOnly);
       renderListings();
     };
+
+    // ---- Manual VIN entry (OLX-group portals now hide the VIN behind a captcha; others never exposed it) ----
+    const MANUAL_VIN_STORE_KEY = 'argon_manual_vins_v1';
+    let manualVinMap = {};
+    try {
+      manualVinMap = JSON.parse(localStorage.getItem(MANUAL_VIN_STORE_KEY) || '{}') || {};
+    } catch {}
+
+    function escHtml(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function listingKey(item) {
+      return item.url || `${item.marketplace}:${item.id}`;
+    }
+    function rememberManualVin(key, vin) {
+      manualVinMap[key] = vin;
+      const keys = Object.keys(manualVinMap);
+      if (keys.length > 300) delete manualVinMap[keys[0]]; // keep the store small; oldest entry goes first
+      try { localStorage.setItem(MANUAL_VIN_STORE_KEY, JSON.stringify(manualVinMap)); } catch {}
+    }
+
+    async function requestApplyVin(item, vin) {
+      const r = await fetch('/api/apply-vin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          item,
+          vin,
+          query: currentData?.query || qInput.value.trim(),
+          grFloorEur: currentData?.stats?.lowestDomesticGrEur ?? null,
+          grMedianEur: currentData?.stats?.medianDomesticGrEur ?? null,
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 401) throw new Error('Session locked: unlock the workspace first, then try again.');
+      if (!r.ok || !d.ok) throw new Error(d.error || `Server answered HTTP ${r.status}`);
+      return d;
+    }
+
+    function replaceListingEverywhere(key, patched) {
+      const list = currentData?.listings;
+      if (list) {
+        const i = list.findIndex((x) => listingKey(x) === key);
+        if (i >= 0) list[i] = patched;
+      }
+      if (savedShortlistMap[key]) {
+        savedShortlistMap[key] = patched;
+        try { localStorage.setItem('argon_saved_shortlist_v1', JSON.stringify(savedShortlistMap)); } catch {}
+      }
+    }
+
+    window.promptAddVin = async function(el, ev) {
+      if (ev) ev.stopPropagation();
+      const key = el?.dataset?.key;
+      const item = (currentData?.listings || []).find((x) => listingKey(x) === key) || savedShortlistMap[key];
+      if (!item) return;
+      const hidden = Boolean(item.vinHiddenByPortal);
+      const typed = window.prompt(
+        hidden
+          ? `${item.marketplace} shows this VIN only after a captcha.\n\nOpen the ad (Ad ↗), reveal the VIN yourself, then paste the 17-character VIN here:`
+          : 'Paste the 17-character VIN you read from the ad or got from the seller:',
+        item.vin || ''
+      );
+      if (typed == null) return;
+      const vin = typed.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!vin) return;
+      const status = document.getElementById('streamStatusText');
+      try {
+        const d = await requestApplyVin(item, vin);
+        rememberManualVin(key, vin);
+        replaceListingEverywhere(key, d.item);
+        if (status) status.textContent = `✓ VIN ${vin} applied: exact customs recalculated for this car.`;
+        updateSummaryKpis(currentData);
+        renderMarketPills();
+        renderListings();
+        if (d.warnings?.length) window.alert(d.warnings.join('\n\n'));
+      } catch (err) {
+        window.alert(`Could not apply VIN: ${err.message}`);
+      }
+    };
+
+    // After a fresh search replaces the listings, put previously typed VINs back on the same ads.
+    async function reapplyManualVins() {
+      const data = currentData;
+      if (!data?.listings) return;
+      const targets = data.listings.filter((x) => !x.vin && manualVinMap[listingKey(x)]);
+      let changed = 0;
+      for (const t of targets) {
+        if (data !== currentData) return; // a newer search started: stop
+        const key = listingKey(t);
+        try {
+          const d = await requestApplyVin(t, manualVinMap[key]);
+          replaceListingEverywhere(key, d.item);
+          changed++;
+        } catch {
+          break; // locked or offline: do not hammer the endpoint
+        }
+      }
+      if (changed && data === currentData) {
+        updateSummaryKpis(currentData);
+        renderMarketPills();
+        renderListings();
+      }
+    }
 
     window.exportCurrentCohortCsv = function() {
       const list = currentData?.listings || [];
@@ -3398,6 +3524,39 @@
       const cmpBadge = document.getElementById('compareMatrixBadge');
       if (cmpBadge) cmpBadge.textContent = shortlistArr.length >= 2 ? `(${shortlistArr.length})` : `(Top 4)`;
 
+      // Body-style search ("bmw i8 roadster"): the server tags each ad confirmed / unconfirmed.
+      const bodyReq = currentData.bodyStyleRequested || null;
+      const bodyLabel = bodyReq === 'convertible' ? 'roadster / convertible' : (bodyReq || '');
+      const bodyConfirmedCount = bodyReq ? allListings.filter(x => x.bodyStyleMatch === 'confirmed').length : 0;
+      const bodyUnconfirmedCount = bodyReq ? allListings.filter(x => x.bodyStyleMatch === 'unconfirmed').length : 0;
+      const qfBodyBtn = document.getElementById('qfBodyConfirmed');
+      if (qfBodyBtn) {
+        qfBodyBtn.style.display = bodyReq ? '' : 'none';
+        document.getElementById('qfBodyConfirmedLabel').textContent = `Confirmed ${bodyLabel} only`;
+        document.getElementById('qfBodyConfirmedCount').textContent = bodyConfirmedCount;
+      }
+      if (!bodyReq && quickFilters.bodyConfirmedOnly) {
+        quickFilters.bodyConfirmedOnly = false;
+        qfBodyBtn?.classList.remove('active');
+      }
+
+      const noticeEl = document.getElementById('searchNotice');
+      if (noticeEl) {
+        const lines = [];
+        if (bodyReq) {
+          lines.push(
+            bodyConfirmedCount > 0
+              ? `${bodyConfirmedCount} ad(s) state they are a ${bodyLabel} and are listed first.` +
+                (bodyUnconfirmedCount ? ` ${bodyUnconfirmedCount} more do not state a body style at all: they could be the ${bodyLabel} or the closed car, so check the photos.` : '')
+              : `No ad explicitly says "${bodyLabel}". The ${bodyUnconfirmedCount} result(s) below do not state a body style, so they could be either: check the photos.`
+          );
+        }
+        const gb = currentData.stats?.grBenchmark;
+        if (gb?.note) lines.push(gb.note);
+        noticeEl.innerHTML = lines.map(l => `<div>${escHtml(l)}</div>`).join('');
+        noticeEl.classList.toggle('visible', lines.length > 0);
+      }
+
       const buyerMode = document.getElementById('buyerTaxModeSelect')?.value || 'private';
       const isB2bMode = buyerMode === 'b2b_netto';
 
@@ -3417,6 +3576,9 @@
       }
       if (quickFilters.vatOnly) {
         list = list.filter(x => x.vatDeductible);
+      }
+      if (quickFilters.bodyConfirmedOnly && bodyReq) {
+        list = list.filter(x => x.bodyStyleMatch === 'confirmed');
       }
 
       const sortBy = sortSelect.value || 'price_asc';
@@ -3441,6 +3603,11 @@
       } else {
         // Default: Listing Price Low to High (price_asc)
         list.sort((a, b) => (a.priceEur ?? 9999999) - (b.priceEur ?? 9999999));
+      }
+      // Body-style search: ads that confirm the style stay on top; the chosen sort still orders each group.
+      if (bodyReq) {
+        const confirmedRank = (x) => (x.bodyStyleMatch === 'confirmed' ? 0 : 1);
+        list = list.map((x, i) => ({ x, i })).sort((a, b) => confirmedRank(a.x) - confirmedRank(b.x) || a.i - b.i).map(e => e.x);
       }
 
       let newCardIdx = 0;
@@ -3477,10 +3644,26 @@
 
         const isSaved = Boolean(savedShortlistMap[item.url || (item.marketplace + ':' + item.id)]);
         const cardTags = [];
+        if (bodyReq && item.bodyStyleMatch === 'confirmed') {
+          cardTags.push(`<span class="inst-tag ok" title="The ad itself states this body style">${escHtml(bodyLabel.toUpperCase())} ✓</span>`);
+        } else if (bodyReq && item.bodyStyleMatch === 'unconfirmed') {
+          cardTags.push(`<span class="inst-tag" style="background:rgba(180,83,9,0.12);color:#92400e;border-color:rgba(180,83,9,0.35);" title="This ad does not say whether it is a ${escHtml(bodyLabel)}. Priced as the base model; check the photos.">BODY STYLE NOT STATED</span>`);
+        }
         if (item.vin) {
-          cardTags.push(`<span class="inst-tag ok" style="cursor:pointer;" title="Click to copy VIN" onclick="copyTextToClipboard('${item.vin}', 'VIN')">VIN ${item.vin}</span>`);
+          cardTags.push(`<span class="inst-tag ok" style="cursor:pointer;" title="${item.vinManual ? 'VIN you entered by hand. ' : ''}Click to copy VIN" onclick="copyTextToClipboard('${item.vin}', 'VIN')">VIN ${item.vin}${item.vinManual ? ' (manual)' : ''}</span>`);
         } else if (item.licensePlate) {
           cardTags.push(`<span class="inst-tag ok" style="cursor:pointer;" title="Click to copy Plate" onclick="copyTextToClipboard('${item.licensePlate}', 'Plate')">PLATE ${item.licensePlate}</span>`);
+        }
+        if (!item.vin && !isGr) {
+          const vinHidden = Boolean(item.vinHiddenByPortal);
+          cardTags.push(
+            `<span class="inst-tag" data-key="${escHtml(listingKey(item))}" style="cursor:pointer;${vinHidden ? 'background:rgba(180,83,9,0.12);color:#92400e;border-color:rgba(180,83,9,0.35);' : ''}" ` +
+            `title="${vinHidden ? 'This portal now reveals the VIN only after a captcha. Open the ad, reveal it yourself, then click here to paste it.' : 'Paste a VIN you read from the ad or the seller to lock the exact customs figure.'}" ` +
+            `onclick="promptAddVin(this, event)">${vinHidden ? 'VIN HIDDEN · OPEN AD, ADD VIN' : '+ ADD VIN'}</span>`
+          );
+        }
+        if (item.isSnapshot) {
+          cardTags.push(`<span class="inst-tag" style="background:rgba(100,116,139,0.12);color:#475569;border-color:rgba(100,116,139,0.35);" title="Saved car.gr snapshot, not a live listing: the ad may be sold or repriced.">SNAPSHOT ${escHtml(item.snapshotAsOf || '')}</span>`);
         }
         if (item.vatDeductible && !isGr) {
           cardTags.push(`<span class="inst-tag indigo">NETTO B2B (-${item.foreignVatRatePct || 19}% VAT)</span>`);
@@ -3764,6 +3947,7 @@
             updateSummaryKpis(currentData);
             renderMarketPills();
             renderListings();
+            reapplyManualVins().catch(() => {});
           } catch {}
           es.close();
           activeEventSource = null;
@@ -3796,6 +3980,7 @@
               updateSummaryKpis(currentData);
               renderMarketPills();
               renderListings();
+              reapplyManualVins().catch(() => {});
             }
           } catch {}
           searchBtn.disabled = false;
