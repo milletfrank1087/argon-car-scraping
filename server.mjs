@@ -1593,6 +1593,9 @@ const DEFAULT_MOBILE_MAKES = {
  * 1) Zero-Chromium Cloud Native Worker Pool on Linux containers (0 MB Chromium RAM, <65 MB total Node RSS)
  * 2) 4-Tab Shared Chromium Worker Pool on desktop / when FORCE_CLOUD_CHROMIUM=1
  */
+let chromiumInitDiagnostic = 'not-initialized';
+let carGrLastLiveStatus = 'not-checked';
+
 export async function ensureWarmSessions(forceRestart = false) {
   touchBrowserIdleTimer();
   const allReady = Object.values(warmPages).every((p) => p && !p.isClosed());
@@ -1616,6 +1619,7 @@ export async function ensureWarmSessions(forceRestart = false) {
     const forceNativeOnly = process.env.CLOUD_NATIVE_FETCH === '1';
 
     const installNativeWorkerPool = (reason) => {
+      chromiumInitDiagnostic = `native-worker (${reason})`;
       for (const key of Object.keys(warmPages)) {
         warmPages[key] = {
           isClosed: () => false,
@@ -1646,14 +1650,18 @@ export async function ensureWarmSessions(forceRestart = false) {
       process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       '/usr/bin/chromium-browser',
       '/usr/bin/chromium',
+      '/usr/lib/chromium/chromium',
       '/usr/bin/google-chrome',
     ].filter((p, idx, arr) => p && arr.indexOf(p) === idx && fs.existsSync(p));
 
     const launchConfigs = [
-      ...sysChromiumPaths.map((executablePath) => ({ executablePath, headless: true })),
-      { channel: 'chrome', headless: true },
-      { channel: 'msedge', headless: true },
-      { channel: undefined, headless: true },
+      ...sysChromiumPaths.flatMap((executablePath) => [
+        { executablePath, headless: true, newHeadless: true },
+        { executablePath, headless: true, newHeadless: false },
+      ]),
+      { channel: 'chrome', headless: true, newHeadless: true },
+      { channel: 'msedge', headless: true, newHeadless: true },
+      { channel: undefined, headless: true, newHeadless: true },
     ];
 
     // Ultra-Low-Memory Cloud Flags:
@@ -1686,31 +1694,38 @@ export async function ensureWarmSessions(forceRestart = false) {
       '--no-first-run',
     ];
 
+    const launchErrors = [];
     for (const cfg of launchConfigs) {
       try {
+        const extraArgs = cfg.headless
+          ? cfg.newHeadless !== false
+            ? ['--headless=new', '--window-size=1280,720']
+            : ['--window-size=1280,720']
+          : ['--window-position=-2400,-2400', '--window-size=1366,768'];
         browser = await chromium.launch({
           headless: cfg.headless,
           ...(cfg.executablePath ? { executablePath: cfg.executablePath } : {}),
           ...(cfg.channel ? { channel: cfg.channel } : {}),
-          args: [
-            ...memoryOptimizedArgs,
-            ...(cfg.headless
-              ? ['--headless=new', '--window-size=1280,720']
-              : ['--window-position=-2400,-2400', '--window-size=1366,768']),
-          ],
+          args: [...memoryOptimizedArgs, ...extraArgs],
         });
-        console.log(`[WarmSessions] Launched headless Chromium (${cfg.executablePath || cfg.channel || 'playwright-bundled'})`);
+        chromiumInitDiagnostic = `chromium-ok (${cfg.executablePath || cfg.channel || 'playwright-bundled'}${cfg.newHeadless === false ? ', standard-headless' : ''})`;
+        console.log(`[WarmSessions] Launched headless Chromium (${chromiumInitDiagnostic})`);
         break;
       } catch (e) {
+        const msg = String(e.message || e).replace(/\s+/g, ' ').slice(0, 140);
         if (cfg.executablePath) {
-          console.warn(`[WarmSessions] Failed to launch ${cfg.executablePath}: ${e.message?.slice(0, 140)}`);
+          launchErrors.push(`${cfg.executablePath}(new=${cfg.newHeadless}): ${msg}`);
+          console.warn(`[WarmSessions] Failed to launch ${cfg.executablePath}: ${msg}`);
         }
       }
     }
 
     if (!browser) {
       // Graceful cloud/Docker fallback when Playwright Chromium binary is not installed
-      return installNativeWorkerPool('no Chromium binary found');
+      const detail = launchErrors.length
+        ? launchErrors[0]
+        : `no Chromium binary found (checked env=${process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || 'unset'})`;
+      return installNativeWorkerPool(detail);
     }
 
     context = await browser.newContext({
@@ -2173,6 +2188,7 @@ export async function searchCarGr(
   }
 
   if (rawResult?.errorStatus) {
+    carGrLastLiveStatus = `error HTTP ${rawResult.errorStatus} (${rawResult.step || 'fetch'}, worker=${warmPages.cargr?._isNativeWorker ? 'native' : 'chromium'})`;
     const snapListings = getCarGrSnapshotListings(query, { minYear, maxPrice, maxKm });
     const rankedSnap = scoreAndRankListings(snapListings, query);
     return {
@@ -2186,6 +2202,7 @@ export async function searchCarGr(
     };
   }
 
+  carGrLastLiveStatus = `live HTTP 200 (${(rawResult?.rows || []).length} rows, worker=${warmPages.cargr?._isNativeWorker ? 'native' : 'chromium'})`;
   const listings = (rawResult?.rows || [])
     .map((x) => {
       const hpStr = x.key_features?.find((f) => f.key === 'engine_power')?.value || null;
@@ -6682,6 +6699,8 @@ if (isMainModule && cliQuery) {
             nodeHeapUsedMb: Math.round(mem.heapUsed / 1048576),
             chromiumMemoryOptimization: {
               architecture: isZeroChromium ? 'zero-chromium-native-worker-pool' : '2-tab-cargr-chromium-pool',
+              initDiagnostic: chromiumInitDiagnostic,
+              carGrLastLiveStatus,
               chromiumProcesses: isZeroChromium ? 0 : 1,
               chromiumRssMb: isZeroChromium ? 0 : 210,
               v8MaxOldSpaceMb: 384,
