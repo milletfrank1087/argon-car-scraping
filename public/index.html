@@ -4067,7 +4067,8 @@
       };
 
       try {
-        const resp = await fetch('/api/vin-sweep-stream', {
+        const resp = await fetch(`/api/vin-sweep-stream?_ts=${Date.now()}`, {
+          cache: 'no-store',
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items: targets }),
@@ -4840,6 +4841,7 @@
 
       pendingPortalsSet = new Set(sourceSelect.value === 'all' ? ALL_PORTALS : [sourceSelect.value]);
       renderedCardKeysSet = new Set();
+      window._vinSweepMap = {};
       currentData = { totalListingsReturned: 0, marketplaces: {}, listings: [] };
 
       if (activeVinSweepAbort) {
@@ -4856,6 +4858,7 @@
       renderListings();
 
       return new Promise((resolve) => {
+        sp.set('_ts', String(Date.now()));
         const es = new EventSource(`/search-stream?${sp.toString()}`);
         activeEventSource = es;
         let quotaBlocked = false;
@@ -5013,7 +5016,7 @@
           try {
             activeFallbackAbort = new AbortController();
             const fbTimer = setTimeout(() => activeFallbackAbort?.abort(), 22000);
-            const r = await fetch(`/search?${sp.toString()}`, { signal: activeFallbackAbort.signal });
+            const r = await fetch(`/search?${sp.toString()}`, { signal: activeFallbackAbort.signal, cache: 'no-store' });
             clearTimeout(fbTimer);
             if (mySeq !== activeSearchSeq) return;
             if (r.status === 401) {
@@ -5442,7 +5445,7 @@
       if (checkedOpts.length > 0 && !document.getElementById('calcExtrasManual').value) {
         sp.set('options', checkedOpts.join(','));
       }
-      const r = await fetch(`/api/calculate-import?${sp.toString()}`);
+      const r = await fetch(`/api/calculate-import?${sp.toString()}&_ts=${Date.now()}`, { cache: 'no-store' });
       const d = await r.json();
       renderCalcBreakdown(d.result);
     }
@@ -5554,7 +5557,7 @@
       if (!vin && !plate) return;
       statusEl.style.display = 'block';
       statusEl.textContent = `Running ISO 3779 WMI/VDS/VIS decode + NHTSA Safety Recalls + RDW Registry + 15-Portal Odometer Audit...`;
-      const r = await fetch(`/api/decode-vin?vin=${encodeURIComponent(vin)}&plate=${encodeURIComponent(plate)}`);
+      const r = await fetch(`/api/decode-vin?vin=${encodeURIComponent(vin)}&plate=${encodeURIComponent(plate)}&_ts=${Date.now()}`, { cache: 'no-store' });
       const d = await r.json();
       if (!d.ok) {
         statusEl.innerHTML = `<span style="color:var(--accent-crimson);font-weight:700;">${d.error}</span>`;
@@ -5592,7 +5595,7 @@
       if (!targetUrl) return;
       statusEl.style.display = 'block';
       statusEl.textContent = `Deep-scraping ${targetUrl} via warm Playwright context for VIN & factory equipment...`;
-      const r = await fetch(`/api/inspect-listing?url=${encodeURIComponent(targetUrl)}`);
+      const r = await fetch(`/api/inspect-listing?url=${encodeURIComponent(targetUrl)}&_ts=${Date.now()}`, { cache: 'no-store' });
       const d = await r.json();
       if (!d.ok) {
         statusEl.innerHTML = `<span style="color:var(--accent-crimson);">${d.error || 'Failed to inspect URL'}</span>`;
@@ -6012,7 +6015,7 @@
           openRouterKey: savedOrKey,
           openRouterModel: savedOrModel,
         });
-        const res = await fetch('/api/deep-research?' + params.toString());
+        const res = await fetch(`/api/deep-research?${params.toString()}&_ts=${Date.now()}`, { cache: 'no-store' });
         const data = await res.json();
         const rep = data.report || data;
         if (rep && rep.ok) {
@@ -6899,7 +6902,7 @@
         </div>
       `;
       try {
-        const r = await fetch(`/api/arbitrage-radar?models=${encodeURIComponent(modelsRaw)}`);
+        const r = await fetch(`/api/arbitrage-radar?models=${encodeURIComponent(modelsRaw)}&_ts=${Date.now()}`, { cache: 'no-store' });
         const d = await r.json();
         if (d.quota && typeof window.updateQuotaPillUI === 'function') {
           window.updateQuotaPillUI(d.quota);

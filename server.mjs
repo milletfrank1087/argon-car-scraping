@@ -1140,9 +1140,7 @@ class BoundedMap extends Map {
   }
 }
 
-const adDetailCache = new BoundedMap(1500);
-const olxDetailCache = new BoundedMap(1500);
-const sautoDetailCache = new BoundedMap(1500);
+// Strictly uncached: every search fetches fresh listing detail pages so prices, VINs & availability are never stale.
 
 function applyScannedDetailToItem(item, scanned) {
   if (!scanned) return;
@@ -1250,14 +1248,7 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
   });
   const targets = prioritized.slice(0, maxItems);
 
-  const uncachedTargets = [];
-  for (const item of targets) {
-    if (adDetailCache.has(item.url)) {
-      applyScannedDetailToItem(item, adDetailCache.get(item.url));
-    } else {
-      uncachedTargets.push(item);
-    }
-  }
+  const uncachedTargets = targets;
   if (uncachedTargets.length === 0) return;
 
   try {
@@ -1369,8 +1360,7 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
         : Promise.resolve(),
     ]);
 
-    for (const { item, html, scanned } of scannedByUrl.values()) {
-      if (html) adDetailCache.set(item.url, scanned);
+    for (const { item, scanned } of scannedByUrl.values()) {
       applyScannedDetailToItem(item, scanned);
     }
   } catch {
@@ -1971,22 +1961,15 @@ export async function searchKleinanzeigenDe(
 }
 
 const carGrActionCache = new BoundedMap(400);
-const carGrLiveCache = new BoundedMap(200);
-const CARGR_LIVE_CACHE_TTL_MS = 3 * 60 * 1000;
 
 /**
- * 1. CAR.GR Warm Search (~400-500ms — Greece Domestic Benchmark)
+ * 1. CAR.GR Warm Search (~400-500ms — Greece Domestic Benchmark, strictly fresh uncached)
  */
 export async function searchCarGr(
   query,
   { sort = '', perPage = 24, minYear = '', maxPrice = '', maxKm = '' } = {}
 ) {
   const t0 = Date.now();
-  const cacheKey = `${normalizeAscii(query)}|${sort}|${perPage}|${minYear}|${maxPrice}|${maxKm}`;
-  const cached = carGrLiveCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < CARGR_LIVE_CACHE_TTL_MS) {
-    return { ...cached.payload, tookMs: Date.now() - t0 };
-  }
 
   await ensureWarmSessions();
   const parsed = parseMakeModelQuery(query);
@@ -2150,17 +2133,13 @@ export async function searchCarGr(
     .filter((x) => isRelevantVehicleListing(x, query));
 
   const ranked = scoreAndRankListings(listings, query);
-  const payload = {
+  return {
     marketplace: 'car.gr',
     tookMs: Date.now() - t0,
     count: listings.length,
     top3: ranked.slice(0, 3),
     listings: ranked,
   };
-  if (listings.length > 0) {
-    carGrLiveCache.set(cacheKey, { ts: Date.now(), payload });
-  }
-  return payload;
 }
 
 /**
@@ -2984,9 +2963,8 @@ export async function searchSautoCz(
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  // Batch-fetch Sauto.cz `/api/v1/items/{id}` JSON details via pooled native Node fetch (up to 48 ads!)
+  // Batch-fetch Sauto.cz `/api/v1/items/{id}` JSON details fresh via pooled native Node fetch (up to 48 ads!)
   const sautoTargets = listings.slice(0, 48).filter((x) => x.id);
-  const uncachedSautoTargets = [];
   const applySautoDetail = (item, detail) => {
     if (!detail) return;
     if (detail.vin) {
@@ -3025,14 +3003,7 @@ export async function searchSautoCz(
       item._needsImportRecalc = true;
     }
   };
-  for (const item of sautoTargets) {
-    if (sautoDetailCache.has(item.id)) {
-      applySautoDetail(item, sautoDetailCache.get(item.id));
-    } else {
-      uncachedSautoTargets.push(item);
-    }
-  }
-  if (uncachedSautoTargets.length > 0 && typeof onStage1 === 'function') {
+  if (sautoTargets.length > 0 && typeof onStage1 === 'function') {
     const preRanked = scoreAndRankListings(listings, query);
     onStage1({
       marketplace: 'sauto.cz',
@@ -3044,14 +3015,13 @@ export async function searchSautoCz(
       listings: preRanked,
     });
   }
-  if (uncachedSautoTargets.length > 0) {
-    await mapWithConcurrency(uncachedSautoTargets, 10, async (item) => {
+  if (sautoTargets.length > 0) {
+    await mapWithConcurrency(sautoTargets, 10, async (item) => {
       try {
         const res = await fetchJsonFast(`https://www.sauto.cz/api/v1/items/${item.id}`, { timeoutMs: 4500 });
         if (!res.ok || !res.json) return;
         const detail = await parseSautoItemDetail(res.json);
         if (!detail) return;
-        sautoDetailCache.set(item.id, detail);
         applySautoDetail(item, detail);
       } catch {}
     });
@@ -3481,9 +3451,8 @@ async function searchOlxMotorsPortal({
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  // Batch-fetch __NEXT_DATA__.props.pageProps.advert for matched OLX listings via fast pooled native fetch (up to 28 ads!)
+  // Batch-fetch __NEXT_DATA__.props.pageProps.advert fresh for matched OLX listings (up to 28 ads!)
   const olxTargets = listings.slice(0, 28).filter((x) => x.url);
-  const uncachedOlxTargets = [];
   const applyOlxDetail = (item, detail) => {
     if (!detail) return;
     if (detail.vin) {
@@ -3531,14 +3500,7 @@ async function searchOlxMotorsPortal({
       item._needsImportRecalc = true;
     }
   };
-  for (const item of olxTargets) {
-    if (olxDetailCache.has(item.url)) {
-      applyOlxDetail(item, olxDetailCache.get(item.url));
-    } else {
-      uncachedOlxTargets.push(item);
-    }
-  }
-  if (uncachedOlxTargets.length > 0 && typeof onStage1 === 'function') {
+  if (olxTargets.length > 0 && typeof onStage1 === 'function') {
     const preRanked = scoreAndRankListings(listings, query);
     onStage1({
       marketplace,
@@ -3550,8 +3512,8 @@ async function searchOlxMotorsPortal({
       listings: preRanked,
     });
   }
-  if (uncachedOlxTargets.length > 0) {
-    await mapWithConcurrency(uncachedOlxTargets, 8, async (item) => {
+  if (olxTargets.length > 0) {
+    await mapWithConcurrency(olxTargets, 8, async (item) => {
       try {
         const res = await fetchTextFast(item.url, { timeoutMs: 4500 });
         if (!res.ok) return;
@@ -3568,7 +3530,6 @@ async function searchOlxMotorsPortal({
           description: adv.description,
         });
         if (!detail) return;
-        olxDetailCache.set(item.url, detail);
         applyOlxDetail(item, detail);
       } catch {}
     });
@@ -6562,6 +6523,11 @@ if (isMainModule && cliQuery) {
         return;
       }
 
+      // Enforce strict no-store/no-cache headers across HTML, SSE, search, and all API responses
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+
       if (reqUrl.pathname === '/' || reqUrl.pathname === '/index.html') {
         const htmlPath = path.join(__dirname, 'public', 'index.html');
         if (fs.existsSync(htmlPath)) {
@@ -6581,7 +6547,8 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v6.2-eu27-${PORTAL_CATALOG.length}-portals-live-only-zero-fallbacks`,
+            build: `v6.3-eu27-${PORTAL_CATALOG.length}-portals-live-uncached`,
+            cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
             portalCount: PORTAL_CATALOG.length,

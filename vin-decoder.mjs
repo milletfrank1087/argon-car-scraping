@@ -251,7 +251,6 @@ export async function lookupBelgianCarPass(carPassUrl) {
     return null;
   }
   const normalizedUrl = carPassUrl.trim();
-  if (carPassCache.has(normalizedUrl)) return carPassCache.get(normalizedUrl);
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2300);
@@ -277,9 +276,7 @@ export async function lookupBelgianCarPass(carPassUrl) {
       return { carPassUrl: normalizedUrl, active: false, cloudflareGated: true };
     }
     if (/voertuighistoriek\s+is\s+vervallen|historique.*expir[eé]|vehicle\s+history.*expired/i.test(text)) {
-      const expiredRes = { carPassUrl: normalizedUrl, active: false, expired: true };
-      carPassCache.set(normalizedUrl, expiredRes);
-      return expiredRes;
+      return { carPassUrl: normalizedUrl, active: false, expired: true };
     }
 
     const firstRegM = text.match(
@@ -338,7 +335,6 @@ export async function lookupBelgianCarPass(carPassUrl) {
       odometerReadings: readings.slice(0, 12),
       hasMaintenanceLog: /Onderhoudsinfo|Informations\s+d'entretien/i.test(text),
     };
-    carPassCache.set(normalizedUrl, result);
     return result;
   } catch {
     return null;
@@ -616,8 +612,6 @@ export async function lookupDutchRdwByKenteken(rawPlate, { fastSearch = false } 
   if (!rawPlate || typeof rawPlate !== 'string') return null;
   const cleanPlate = rawPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
   if (cleanPlate.length < 5 || cleanPlate.length > 8) return null;
-  const cached = rdwPlateCache.get(cleanPlate);
-  if (cached && (fastSearch || cached._fullDetail)) return cached;
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), fastSearch ? 4200 : 5200);
@@ -792,7 +786,6 @@ export async function lookupDutchRdwByKenteken(rawPlate, { fastSearch = false } 
       seats: Number(v.aantal_zitplaatsen || 0) || null,
       _fullDetail: !fastSearch,
     };
-    rdwPlateCache.set(cleanPlate, result);
     return result;
   } catch {
     return null;
@@ -1107,9 +1100,6 @@ class BoundedMap extends Map {
 }
 
 const VIN_REGEX_GLOBAL = /\b([A-HJ-NPR-Z0-9]{17})\b/gi;
-const vinDecodeCache = new BoundedMap(1500);
-const rdwPlateCache = new BoundedMap(1500);
-const carPassCache = new BoundedMap(1500);
 
 /**
  * ISO 3779 Model Year Character Table (Position 10 of 17-char VIN)
@@ -1584,9 +1574,6 @@ export async function decodeVin(rawVin, fallbackYear = null, { fastLocal = false
     };
   }
 
-  const cacheKey = `${vin}:${fallbackYear || ''}:${fastLocal ? 'fast' : 'full'}`;
-  if (vinDecodeCache.has(cacheKey)) return vinDecodeCache.get(cacheKey);
-
   const wmi3 = vin.slice(0, 3);
   const wmi2 = vin.slice(0, 2);
   const vds = vin.slice(3, 9);
@@ -1839,7 +1826,6 @@ export async function decodeVin(rawVin, fallbackYear = null, { fastLocal = false
     customsComplianceNote:
       'ΑΑΔΕ Α.1043/2025 (ΦΕΚ Β΄ 1257/2025): This 17-character VIN uniquely identifies the chassis (WMI+VDS+VIS) for the mandatory Δήλωση Εξοπλισμού και Αξίας (Annex I/II) and Eurotax/DAT SilverDAT3/PartsLink build-sheet verification.',
   };
-  vinDecodeCache.set(cacheKey, resultObj);
   return resultObj;
 }
 
@@ -2629,9 +2615,6 @@ export function analyzeMultilingualForensics({
  *  - Stolen vehicle boards (StolenCars24.eu, police bulletins, kradziony/odcizené/gestohlen)
  *  - Public classified archives or dealer pages exposing historical mileage, original color, or price
  */
-const osintCache = new Map();
-const OSINT_CACHE_TTL_MS = 20 * 60 * 1000;
-
 export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
   const vin = cleanVin(rawVin);
   if (!vin) {
@@ -2646,11 +2629,6 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
       extractedAuctionMileage: null,
       extractedAuctionLocation: null,
     };
-  }
-
-  const cachedOsint = osintCache.get(vin);
-  if (cachedOsint && Date.now() - cachedOsint.loadedAt < OSINT_CACHE_TTL_MS) {
-    return cachedOsint.data;
   }
 
   const checkInfo = verifyVinCheckDigit(vin);
@@ -3159,7 +3137,6 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
     extractedAuctionSaleDate,
     extractedAuctionVideoUrl,
   };
-  osintCache.set(vin, { loadedAt: Date.now(), data: osintResult });
   return osintResult;
 }
 
@@ -4743,15 +4720,10 @@ export async function runDeepVehicleResearch({
   };
 }
 
-const DECODER_DIR = path.dirname(fileURLToPath(import.meta.url));
-const EU_SAFETY_GATE_CACHE_PATH = path.join(DECODER_DIR, 'eu-safety-gate-cache.json');
-const EU_SAFETY_GATE_TTL_MS = 24 * 60 * 60 * 1000;
-const FR_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const EU_SAFETY_GATE_TTL_MS = 10 * 60 * 1000; // Short in-memory single-flight dedup only (no disk cache)
 
 let euSafetyGateMemoryCache = null;
 let euSafetyGateFetchPromise = null;
-const ademeMakeCache = new Map();
-const rappelConsoMakeCache = new Map();
 
 function decodeXmlEntities(str = '') {
   return String(str || '')
@@ -4846,15 +4818,6 @@ async function getEuSafetyGateMotorNotifications() {
   if (euSafetyGateMemoryCache && now - euSafetyGateMemoryCache.loadedAt < EU_SAFETY_GATE_TTL_MS) {
     return euSafetyGateMemoryCache.notifications;
   }
-  try {
-    if (fs.existsSync(EU_SAFETY_GATE_CACHE_PATH)) {
-      const disk = JSON.parse(fs.readFileSync(EU_SAFETY_GATE_CACHE_PATH, 'utf8'));
-      if (disk && Array.isArray(disk.notifications) && now - Number(disk.loadedAt || 0) < EU_SAFETY_GATE_TTL_MS) {
-        euSafetyGateMemoryCache = { loadedAt: Number(disk.loadedAt), notifications: disk.notifications };
-        return disk.notifications;
-      }
-    }
-  } catch {}
 
   if (euSafetyGateFetchPromise) return euSafetyGateFetchPromise;
 
@@ -4904,23 +4867,8 @@ async function getEuSafetyGateMotorNotifications() {
       }
 
       if (notifications.length > 0) {
-        const payload = { loadedAt: Date.now(), notifications };
-        euSafetyGateMemoryCache = payload;
-        try {
-          fs.writeFileSync(EU_SAFETY_GATE_CACHE_PATH, JSON.stringify(payload), 'utf8');
-        } catch {}
+        euSafetyGateMemoryCache = { loadedAt: Date.now(), notifications };
         return notifications;
-      }
-    } catch {}
-
-    // Fallback to disk cache even if older than TTL rather than returning nothing
-    try {
-      if (fs.existsSync(EU_SAFETY_GATE_CACHE_PATH)) {
-        const stale = JSON.parse(fs.readFileSync(EU_SAFETY_GATE_CACHE_PATH, 'utf8'));
-        if (Array.isArray(stale?.notifications)) {
-          euSafetyGateMemoryCache = { loadedAt: Date.now() - EU_SAFETY_GATE_TTL_MS + 300_000, notifications: stale.notifications };
-          return stale.notifications;
-        }
       }
     } catch {}
     return [];
@@ -5002,27 +4950,20 @@ export async function lookupAdemeCarSpecs({ make = '', model = '', fuelType = ''
   if (!normMake || !modelToken || modelToken.length < 2) return null;
 
   const queryMake = mapAdemeMake(normMake);
-  const cacheKey = `${queryMake}:${modelToken}`;
-  const cached = ademeMakeCache.get(cacheKey);
   let rows = null;
-  if (cached && Date.now() - cached.loadedAt < FR_CACHE_TTL_MS) {
-    rows = cached.rows;
-  } else {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 3200);
-      const qs = `Marque:"${queryMake}"`;
-      const url = `https://data.ademe.fr/data-fair/api/v1/datasets/ademe-car-labelling/lines?qs=${encodeURIComponent(qs)}&q=${encodeURIComponent(modelToken)}&size=120`;
-      const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        const json = await res.json();
-        rows = Array.isArray(json?.results) ? json.results : [];
-        ademeMakeCache.set(cacheKey, { loadedAt: Date.now(), rows });
-      }
-    } catch {
-      rows = null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3200);
+    const qs = `Marque:"${queryMake}"`;
+    const url = `https://data.ademe.fr/data-fair/api/v1/datasets/ademe-car-labelling/lines?qs=${encodeURIComponent(qs)}&q=${encodeURIComponent(modelToken)}&size=120`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const json = await res.json();
+      rows = Array.isArray(json?.results) ? json.results : [];
     }
+  } catch {
+    rows = null;
   }
   if (!Array.isArray(rows) || rows.length === 0) return null;
 
@@ -5072,12 +5013,7 @@ export async function lookupAdemeCarSpecs({ make = '', model = '', fuelType = ''
   };
 }
 
-const dkDmrCache = new Map();
-const seCarInfoCache = new Map();
 const ukDvsaModelsCache = new Map();
-const ukDvsaRecallsCache = new Map();
-const tcRecallsCache = new Map();
-const PUBLIC_REG_TTL_MS = 20 * 60 * 1000;
 const PUBLIC_SWEEP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function parseDmyToIso(dmy = '') {
@@ -5094,11 +5030,7 @@ export async function lookupDanishDmrByVinOrPlate({ vin = '', licensePlate = '',
   const cleanedVin = cleanVin(vin);
   const normPlate = licensePlate ? String(licensePlate).replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
   const isLikelyDkPlate = normPlate && (/^[A-Z]{2}\d{5}$/.test(normPlate) || country === 'DK');
-  const cacheKey = cleanedVin ? `vin:${cleanedVin}` : isLikelyDkPlate ? `reg:${normPlate}` : null;
-  if (!cacheKey) return null;
-
-  const cached = dkDmrCache.get(cacheKey);
-  if (cached && Date.now() - cached.loadedAt < PUBLIC_REG_TTL_MS) return cached.data;
+  if (!cleanedVin && !isLikelyDkPlate) return null;
 
   try {
     const endpoint = cleanedVin
@@ -5111,10 +5043,7 @@ export async function lookupDanishDmrByVinOrPlate({ vin = '', licensePlate = '',
       headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json', Referer: 'https://www.tjekbil.dk/' },
     });
     clearTimeout(timer);
-    if (!res.ok) {
-      dkDmrCache.set(cacheKey, { loadedAt: Date.now(), data: null });
-      return null;
-    }
+    if (!res.ok) return null;
     const json = await res.json();
     const basic = json?.basic || {};
     const gen = json?.extended?.general || {};
@@ -5123,10 +5052,7 @@ export async function lookupDanishDmrByVinOrPlate({ vin = '', licensePlate = '',
     const debt = json?.debtData || {};
 
     const resolvedVin = cleanVin(basic.stelNr || gen.stelNummer || cleanedVin) || null;
-    if (!basic.regNr && !resolvedVin && !gen.maerke) {
-      dkDmrCache.set(cacheKey, { loadedAt: Date.now(), data: null });
-      return null;
-    }
+    if (!basic.regNr && !resolvedVin && !gen.maerke) return null;
 
     const rawReports = Array.isArray(insp.rapporter) ? insp.rapporter : [];
     const inspections = rawReports.slice(0, 14).map((r) => {
@@ -5197,8 +5123,6 @@ export async function lookupDanishDmrByVinOrPlate({ vin = '', licensePlate = '',
       debtLiens: liens.slice(0, 6),
       bankruptcy: Boolean(debt.konkurs),
     };
-    dkDmrCache.set(cacheKey, { loadedAt: Date.now(), data });
-    if (resolvedVin) dkDmrCache.set(`vin:${resolvedVin}`, { loadedAt: Date.now(), data });
     return data;
   } catch {
     return null;
@@ -5213,9 +5137,6 @@ export async function lookupSwedishCarInfoByPlate(rawPlate = '', { country = '' 
   if (!plate || !/^[A-Z]{3}\d{2}[A-Z0-9]$/.test(plate)) return null;
   if (country && country !== 'SE') return null;
 
-  const cached = seCarInfoCache.get(plate);
-  if (cached && Date.now() - cached.loadedAt < PUBLIC_REG_TTL_MS) return cached.data;
-
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3500);
@@ -5224,15 +5145,9 @@ export async function lookupSwedishCarInfoByPlate(rawPlate = '', { country = '' 
       headers: { 'User-Agent': PUBLIC_SWEEP_UA, 'Accept-Language': 'en-US,en;q=0.9' },
     });
     clearTimeout(timer);
-    if (!res.ok) {
-      seCarInfoCache.set(plate, { loadedAt: Date.now(), data: null });
-      return null;
-    }
+    if (!res.ok) return null;
     const html = await res.text();
-    if (/Login\s*\/\s*Signup/i.test(html.slice(0, 2500)) || !html.includes(plate)) {
-      seCarInfoCache.set(plate, { loadedAt: Date.now(), data: null });
-      return null;
-    }
+    if (/Login\s*\/\s*Signup/i.test(html.slice(0, 2500)) || !html.includes(plate)) return null;
 
     const mileageHistory = [];
     const seenDates = new Set();
@@ -5283,7 +5198,6 @@ export async function lookupSwedishCarInfoByPlate(rawPlate = '', { country = '' 
       mileageHistory: mileageHistory.slice(0, 15),
       latestMileageKm: mileageHistory[0]?.km ?? null,
     };
-    seCarInfoCache.set(plate, { loadedAt: Date.now(), data });
     return data;
   } catch {
     return null;
@@ -5304,9 +5218,6 @@ export async function lookupUkDvsaRecalls({ make = '', model = '', modelYear = n
       : normMake === 'VOLKSWAGEN'
         ? 'VOLKSWAGEN'
         : normMake;
-  const cacheKey = `${dvsaMake}:${rawModel}:${modelYear}`;
-  const cached = ukDvsaRecallsCache.get(cacheKey);
-  if (cached && Date.now() - cached.loadedAt < FR_CACHE_TTL_MS) return cached.items;
 
   try {
     // 1. Resolve exact DVSA model slug for make (cached 12h per make)
@@ -5339,10 +5250,7 @@ export async function lookupUkDvsaRecalls({ make = '', model = '', modelYear = n
     const t2 = setTimeout(() => c2.abort(), 3200);
     const r2 = await fetch(url, { signal: c2.signal, headers: { 'User-Agent': PUBLIC_SWEEP_UA } });
     clearTimeout(t2);
-    if (!r2.ok) {
-      ukDvsaRecallsCache.set(cacheKey, { loadedAt: Date.now(), items: [] });
-      return [];
-    }
+    if (!r2.ok) return [];
     const html = await r2.text();
     const sections = html.split(/<div class="govuk-accordion__section">/i).slice(1);
     const items = [];
@@ -5368,7 +5276,6 @@ export async function lookupUkDvsaRecalls({ make = '', model = '', modelYear = n
         parkOutSide: false,
       });
     }
-    ukDvsaRecallsCache.set(cacheKey, { loadedAt: Date.now(), items });
     return items;
   } catch {
     return [];
@@ -5384,9 +5291,6 @@ export async function lookupTransportCanadaRecalls({ make = '', model = '', mode
   if (!normMake || !rawModel || !modelYear) return [];
 
   const tcMake = normMake === 'MERCEDES-BENZ' ? 'MERCEDES-BENZ' : normMake;
-  const cacheKey = `${tcMake}:${rawModel}:${modelYear}`;
-  const cached = tcRecallsCache.get(cacheKey);
-  if (cached && Date.now() - cached.loadedAt < FR_CACHE_TTL_MS) return cached.items;
 
   try {
     const c1 = new AbortController();
@@ -5394,10 +5298,7 @@ export async function lookupTransportCanadaRecalls({ make = '', model = '', mode
     const listUrl = `https://data.tc.gc.ca/v1.3/api/eng/vehicle-recall-database/recall/make-name/${encodeURIComponent(tcMake)}/model-name/${encodeURIComponent(rawModel)}/year-range/${encodeURIComponent(modelYear)}-${encodeURIComponent(modelYear)}?format=json`;
     const r1 = await fetch(listUrl, { signal: c1.signal, headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } });
     clearTimeout(t1);
-    if (!r1.ok) {
-      tcRecallsCache.set(cacheKey, { loadedAt: Date.now(), items: [] });
-      return [];
-    }
+    if (!r1.ok) return [];
     const j1 = await r1.json();
     const rows = Array.isArray(j1?.ResultSet) ? j1.ResultSet : [];
     const parsedRows = rows.slice(0, 6).map((arr) => {
@@ -5441,7 +5342,6 @@ export async function lookupTransportCanadaRecalls({ make = '', model = '', mode
         };
       })
     );
-    tcRecallsCache.set(cacheKey, { loadedAt: Date.now(), items });
     return items;
   } catch {
     return [];
@@ -6135,10 +6035,8 @@ export async function buildFreeVinHistoryDossier({
   };
 }
 
-const vinSweepCache = new Map();
-
 /**
- * Automated Per-VIN / Per-Plate Exhaustive Public Source Sweep (`runPublicVinSweepItem`):
+ * Automated Per-VIN / Per-Plate Exhaustive Public Source Sweep (`runPublicVinSweepItem`, strictly uncached):
  * Queries EVERY live non-CAPTCHA public database in parallel for a discovered listing's VIN/Plate:
  *  1. ISO 3779 + Synthetic/Masked VIN Forensics
  *  2. US NHTSA vPIC Extended OEM Build + WMI Registration
@@ -6161,11 +6059,7 @@ export async function runPublicVinSweepItem({
 } = {}) {
   const cleanedVin = cleanVin(vin);
   const normPlate = licensePlate ? String(licensePlate).replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
-  const cacheKey = `${cleanedVin || ''}|${normPlate || ''}|${country || ''}`;
   if (!cleanedVin && !normPlate) return { ok: false, error: 'Missing VIN or license plate' };
-
-  const cached = vinSweepCache.get(cacheKey);
-  if (cached && Date.now() - cached.loadedAt < PUBLIC_REG_TTL_MS) return cached.data;
 
   const t0 = Date.now();
   const [vinDossier, osintReport, carPass] = await Promise.all([
@@ -6278,7 +6172,6 @@ export async function runPublicVinSweepItem({
     osintReport: finalOsint,
     carPass,
   };
-  vinSweepCache.set(cacheKey, { loadedAt: Date.now(), data });
   return data;
 }
 
