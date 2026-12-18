@@ -3414,7 +3414,7 @@
       <section class="search-shell" id="searchShell">
         <div class="idle-heading">
           <h1>EU-27 Car Radar, Public VIN History &amp; Greek Import Cost</h1>
-          <p>Strictly <strong>EU-27 Member States</strong> (zero UK, CH, NO non-EU tariffs) across <span id="idlePortalCount">56 connected EU-27</span> live portals (zero static snapshots or fallbacks). Automatically extracts VINs &amp; plates, sweeps <strong>every discovered VIN</strong> across all public safety, salvage, theft &amp; national registries (EU Safety Gate, UK DVSA, NHTSA, Transport Canada, NL RDW, DK DMR, SE Transportstyrelsen, BE Car-Pass, ADEME WLTP, SalesHistory/OSINT), and computes Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
+          <p>Strictly <strong>EU-27 Member States</strong> (zero UK, CH, NO non-EU tariffs) across <span id="idlePortalCount">61 connected EU-27</span> live portals (zero static snapshots or fallbacks). Automatically extracts VINs &amp; plates, sweeps <strong>every discovered VIN &amp; plate</strong> across 19 worldwide public safety, salvage, theft &amp; national registries (EU Safety Gate, Euro NCAP, UK DVSA, NHTSA, Transport Canada, AU Recalls, GR OpenCar, NL RDW, DK DMR, SI Avtolog, SE Transportstyrelsen, BE Car-Pass, RO Police, ADEME WLTP, Copart 5-Country &amp; OSINT), and computes Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
         </div>
 
         <form id="searchForm">
@@ -6044,9 +6044,9 @@
               <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
                 <div style="display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--fg);">
                   <span class="autosave-dot"></span>
-                  <span>Checking 17 worldwide public VIN, police, recall, crash-test &amp; registry sources…</span>
+                  <span>Checking 19 worldwide public VIN, police, recall, salvage, crash-test &amp; registry sources…</span>
                 </div>
-                <span class="inst-tag">EU RAPEX · Euro NCAP · UK DVSA · NHTSA · CA · AU · RO/SI Police · RDW · DK · SI · SE · OSINT</span>
+                <span class="inst-tag">EU RAPEX · Euro NCAP · UK DVSA · NHTSA · CA · AU · GR OpenCar · Copart 5-Country · RO/SI Police · RDW · DK · SI · SE · OSINT</span>
               </div>
               <div class="stream-track" style="height:4px;">
                 <div class="stream-fill skeleton-shimmer" style="width:100%;background:linear-gradient(90deg, var(--accent) 0%, var(--success) 50%, var(--accent) 100%);background-size:200% 100%;"></div>
@@ -6210,6 +6210,7 @@
       const dkDmr = vd.dkDmrRegistry || null;
       const seReg = vd.seRegistry || null;
       const siAvto = vd.siAvtologRegistry || null;
+      const grOc = vd.grOpenCarRegistry || null;
       const roPol = vd.roPoliceStolen || null;
       const carPass = rep.inspected?.extractedSpecs?.carPass || rep.carPass || null;
       const recalls = vd.recalls || [];
@@ -6329,6 +6330,20 @@
           </div>
         `);
       }
+      if (grOc) {
+        const grDanger = /ΚΛΟΠ|STOLEN|ΑΚΙΝΗΣ|ΔΙΑΓΡΑΦ|INACTIVE/i.test(String(grOc.vehicleStatus || '')) || grOc.isActive === false;
+        matchedRegistryCards.push(`
+          <div class="receipt-box" style="background:${grDanger ? 'var(--danger-soft)' : '#FFFFFF'};border-color:${grDanger ? 'var(--danger-border)' : 'var(--success-border)'};">
+            <div class="section-heading" style="margin-bottom:6px;">
+              <span>🇬🇷 Official Greek Govt OpenCar Registry (data.gov.gr)</span>
+              <span class="inst-tag ${grDanger ? 'danger' : 'ok'}">${escHtml(grOc.vehicleStatus || (grOc.isActive ? 'ACTIVE' : 'MATCHED'))}</span>
+            </div>
+            <div class="receipt-row"><span class="receipt-label">GR Plate &amp; Decoded VIN</span><span class="receipt-val">${escHtml(grOc.plate || '—')} · ${escHtml(grOc.vin || '—')}${grOc.isInsured === false ? ' · UNINSURED!' : ''}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Official ΚΤΕΟ Odometer</span><span class="receipt-val">${grOc.odometerKm != null ? `${Number(grOc.odometerKm).toLocaleString()} km` : '—'}${grOc.kteoInspectionDate ? ` (${escHtml(grOc.kteoInspectionDate)})` : ''}${grOc.kteoNextDue ? ` · Next due ${escHtml(grOc.kteoNextDue)}` : ''}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Registration / Prior Import</span><span class="receipt-val">1st GR ${escHtml(grOc.firstRegDate || '—')}${grOc.firstRegAbroadDate ? ` · Prior abroad ${escHtml(grOc.firstRegAbroadDate)} (Imported)` : ''}${grOc.engineCc ? ` · ${grOc.engineCc} cc` : ''} · <a href="${escHtml(grOc.url)}" target="_blank" rel="noopener" style="text-decoration:underline;">Open OpenCar ↗</a></span></div>
+          </div>
+        `);
+      }
       if (roPol?.stolen) {
         matchedRegistryCards.push(`
           <div class="receipt-box" style="background:var(--danger-soft);border-color:var(--danger-border);">
@@ -6361,8 +6376,10 @@
         `<a href="${escHtml(freeLinks.denmarkDmr || 'https://motorregister.skat.dk/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">DK DMR ↗</a>`,
         `<a href="${escHtml(freeLinks.swedenCarInfo || 'https://fu-regnr.transportstyrelsen.se/extweb')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SE Registry ↗</a>`,
         `<a href="${escHtml(freeLinks.sloveniaAvtolog || 'https://avtolog.si/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SI Avtolog ↗</a>`,
+        `<a href="${escHtml(freeLinks.greeceOpenCar || 'https://opencar.data.gov.gr/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">GR OpenCar ↗</a>`,
         `<a href="https://historiapojazdu.gov.pl/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">PL CEPiK ↗</a>`,
         `<a href="https://www.kontrolatachometru.cz/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">CZ STK ↗</a>`,
+        `<a href="${escHtml(freeLinks.estoniaMaanteeamet || 'https://eteenindus.mnt.ee/public/soidukTaustakontroll.jsf?lang=en')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">EE Registry ↗</a>`,
         `<a href="${escHtml(freeLinks.estoniaLkf || 'https://lkf.ee/kahjukontroll')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">EE LKF Crash ↗</a>`,
         `<a href="${escHtml(freeLinks.franceHistovec || 'https://histovec.interieur.gouv.fr/histovec/acheteur')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">FR HistoVec ↗</a>`,
         `<a href="${escHtml(freeLinks.italyPortale || 'https://www.ilportaledellautomobilista.it/web/portale-automobilista/verifica-ultima-revisione')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">IT Revisione ↗</a>`,

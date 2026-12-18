@@ -37,6 +37,8 @@ import {
   lookupRomaniaPoliceStolenByVin,
   lookupEuroNcapRating,
   lookupAustraliaVehicleRecalls,
+  lookupGreekOpenCarByPlate,
+  lookupCopartGlobalByVin,
   prewarmEuSafetyGate,
 } from './vin-decoder.mjs';
 
@@ -777,10 +779,15 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 live portals (56 total, zero UK/CH/NO, live xe.gr & kleinanzeigen.de)', () => {
-  assert.equal(PORTAL_CATALOG.length, 56);
+test('PORTAL_CATALOG registers strictly EU-27 live portals (61 total, zero UK/CH/NO, incl. LT/LV/FI/SI/SE additions)', () => {
+  assert.equal(PORTAL_CATALOG.length, 61);
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'xe.gr' && p.country === 'GR'), 'Missing live Greek xe.gr portal');
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'kleinanzeigen.de' && p.country === 'DE'), 'Missing live kleinanzeigen.de portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autotalli.com' && p.country === 'FI'), 'Missing live Finnish autotalli.com portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autoplius.lt' && p.country === 'LT'), 'Missing live Lithuanian autoplius.lt portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'ss.com' && p.country === 'LV'), 'Missing live Latvian ss.com portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'doberavto.si' && p.country === 'SI'), 'Missing live Slovenian doberavto.si portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'bytbil.com' && p.country === 'SE'), 'Missing live Swedish bytbil.com portal');
   for (const p of PORTAL_CATALOG) {
     assert.ok(p.country === 'EU' || EU27_COUNTRY_CODES.has(p.country), `Non-EU portal country: ${p.id} (${p.country})`);
     assert.ok(!/\.(?:co\.uk|uk|ch|no)$/i.test(p.id), `Non-EU portal domain: ${p.id}`);
@@ -944,6 +951,48 @@ test('worldwide VIN intelligence lookup modules handle invalid/empty inputs clea
   assert.equal(await lookupRomaniaPoliceStolenByVin('INVALID'), null);
   assert.equal(await lookupEuroNcapRating({ make: '', model: '' }), null);
   assert.deepEqual(await lookupAustraliaVehicleRecalls({ make: '', model: '' }), []);
+  assert.equal(await lookupGreekOpenCarByPlate('', { country: 'GR' }), null);
+  assert.equal(await lookupGreekOpenCarByPlate('AB1234', { country: 'DE' }), null);
+  assert.deepEqual(await lookupCopartGlobalByVin('INVALID'), []);
+});
+
+test('Greek import VAT enforces NMT 24% VAT even when EU dealer advertises marginScheme (ν. 5144/2024 Art. 11 §4)', () => {
+  const nmtMargin = calculateGreekImport(
+    {
+      marketplace: 'autoscout24.com',
+      country: 'DE',
+      title: 'Porsche 911 Carrera',
+      year: 2023,
+      mileageKm: 3500,
+      priceEur: 120000,
+      fuelType: 'petrol',
+      marginScheme: true,
+      vatDeductible: false,
+    },
+    'porsche 911'
+  );
+  assert.ok(nmtMargin.vatEur > 25000, `Expected 24% Greek VAT on NMT even with marginScheme, got €${nmtMargin.vatEur}`);
+  assert.equal(nmtMargin.scenarios.mid.foreignVatCreditEur, 0);
+  assert.match(nmtMargin.vatRegimeLabel, /overrides Margin Scheme.*24% GR VAT/i);
+  assert.ok(
+    nmtMargin.warnings.some((w) => /overrides Margin Scheme|24% GR VAT/i.test(w)),
+    'Expected statutory warning when marginScheme is advertised on NMT'
+  );
+
+  const grXe = calculateGreekImport(
+    {
+      marketplace: 'xe.gr',
+      country: 'GR',
+      title: 'VW Golf 1.5 TSI',
+      year: 2021,
+      mileageKm: 45000,
+      priceEur: 18500,
+    },
+    'vw golf'
+  );
+  assert.equal(grXe.isDomesticGreek, true);
+  assert.equal(grXe.registrationTaxEur, 0);
+  assert.equal(grXe.totalImportExtrasEur, 0);
 });
 
 // ---------------------------------------------------------------- runner

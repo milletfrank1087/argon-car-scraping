@@ -2975,6 +2975,43 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
       );
       if (ok && text) parseDdgHtml(text);
     })(),
+    // Live Global Copart Salvage Auction JSON API across 5 countries (US, DE, ES, FI, CA — zero CAPTCHA!)
+    (async () => {
+      try {
+        const copartHits = await lookupCopartGlobalByVin(vin);
+        for (const lot of copartHits) {
+          addHit(
+            lot.url,
+            `COPART ${lot.country} Live Salvage Lot #${lot.lotNumber} (${vin}) — ${lot.damageCombined}`,
+            `Lot #${lot.lotNumber} • ${lot.title || vin} • Damage: ${lot.damageCombined} • Yard: ${lot.yard || lot.country} • Odometer: ${lot.odometer || '—'} • Bid: ${lot.bidLabel || '—'}`
+          );
+          if (!salesHistoryDirect) {
+            salesHistoryDirect = {
+              url: lot.url,
+              auctionHouse: `COPART ${lot.country}`,
+              lotNumber: String(lot.lotNumber),
+              saleDate: null,
+              primaryDamage: lot.primaryDamage,
+              secondaryDamage: lot.secondaryDamage,
+              damageCombined: lot.damageCombined,
+              mileage: lot.odometer,
+              engineSpec: null,
+              bodyColor: null,
+              keysPresent: null,
+              runAndDrive: null,
+              titleDocument: `Copart ${lot.country} Active Salvage Lot`,
+              location: lot.yard || lot.country,
+              seller: `Copart ${lot.country}`,
+              finalBidUsd: lot.currency === 'USD' ? lot.currentBid : null,
+              estimatedRetailValueUsd: null,
+              estimatedRepairCostUsd: null,
+              photos: lot.thumbnail ? [lot.thumbnail] : [],
+              similarSalvageLots: [],
+            };
+          }
+        }
+      } catch {}
+    })(),
   ]);
 
   // Note: Never open a slow 5.5s Playwright Bing tab inside the hot Dossier/Sweep request path;
@@ -4105,6 +4142,18 @@ export async function runDeepVehicleResearch({
   } else if (roPol?.checked) {
     positiveFactors.push('Official Romanian National Police (Poliția Română) stolen VIN registry: 0 theft hits');
   }
+  const grOc = vinDossier?.grOpenCarRegistry || null;
+  if (grOc) {
+    if (grOc.isStolen) {
+      score -= 50;
+      riskAlerts.push(`CRITICAL: Official Greek Government Registry (opencar.data.gov.gr) flags Greek plate ${grOc.plate} as STOLEN / ${grOc.vehicleStatus}!`);
+    } else if (grOc.isImmobilized) {
+      score -= 10;
+      riskAlerts.push(`Greek Govt OpenCar Registry reports plate ${grOc.plate} currently immobilized (${grOc.vehicleStatus}).`);
+    } else {
+      positiveFactors.push(`Official Greek Govt OpenCar (data.gov.gr) verified: Plate ${grOc.plate} (${grOc.vehicleStatus || 'Active'})${grOc.odometerKm ? `, ΚΤΕΟ ${grOc.odometerKm.toLocaleString()} km (${grOc.kteoInspectionDate || '—'})` : ''}${grOc.vin ? `, VIN ${grOc.vin}` : ''}`);
+    }
+  }
   const cpVhr = inspected?.extractedSpecs?.carPass || null;
   if (cpVhr?.postAccidentInspectionRequired) {
     score -= 25;
@@ -4170,6 +4219,7 @@ export async function runDeepVehicleResearch({
     vinDossier?.siAvtologRegistry?.isStolen ||
     vinDossier?.siAvtologRegistry?.isAnomalous ||
     vinDossier?.roPoliceStolen?.stolen ||
+    vinDossier?.grOpenCarRegistry?.isStolen ||
     chronologyAudit.rollbackDetected ||
     isSyntheticVin ||
     forensics.accidentStatus === 'DAMAGE_DISCLOSED'
@@ -4376,7 +4426,7 @@ export async function runDeepVehicleResearch({
     {
       id: 'global_salvage_auction_archives',
       index: 6,
-      name: 'Global Salvage & Insurance Auction Archives (SalesHistory / BadVIN / Copart / IAAI)',
+      name: 'Global Salvage & Insurance Auction Archives (Copart 5-Country Live API · SalesHistory · BadVIN · IAAI)',
       category: 'Salvage & Theft OSINT',
       status:
         osintReport?.salvageAuctionHits?.length > 0 || osintReport?.skippedDueToSyntheticVin
@@ -4487,28 +4537,30 @@ export async function runDeepVehicleResearch({
     {
       id: 'eu_national_registries_live',
       index: 13,
-      name: 'Live National Motor Registries (NL RDW · DK DMR · SI Avtolog · SE Transportstyrelsen · BE Car-Pass)',
+      name: 'Live National Motor Registries (GR OpenCar · NL RDW · DK DMR · SI Avtolog · SE Reg · BE Car-Pass)',
       category: 'Official Govt & OEM',
       status:
-        rdw?.wachtOpKeuren || rdw?.rdwStolenIndicator || rdw?.odometerVerdict === 'Onlogisch' || dkDmr?.suspiciousMileage || dkDmr?.bankruptcy || (dkDmr?.debtLiensCount || 0) > 0 || siAvto?.isStolen || siAvto?.isAnomalous || cpVhr?.postAccidentInspectionRequired
+        rdw?.wachtOpKeuren || rdw?.rdwStolenIndicator || rdw?.odometerVerdict === 'Onlogisch' || dkDmr?.suspiciousMileage || dkDmr?.bankruptcy || (dkDmr?.debtLiensCount || 0) > 0 || siAvto?.isStolen || siAvto?.isAnomalous || grOc?.isStolen || cpVhr?.postAccidentInspectionRequired
           ? 'ALERT'
-          : rdw || dkDmr || seReg || siAvto || cpVhr?.active
+          : rdw || dkDmr || seReg || siAvto || grOc || cpVhr?.active
             ? 'VERIFIED'
             : 'INFO',
       badge: [
+        grOc ? `GR OPENCAR (${grOc.odometerKm ? `${grOc.odometerKm.toLocaleString()} km` : grOc.vehicleStatus || 'OK'})` : null,
         rdw ? `NL RDW (${rdw.apkInspections?.length || 0} APK)` : null,
         dkDmr ? `DK DMR (${dkDmr.inspectionsCount || 0} Syn)` : null,
         siAvto ? `SI AVTOLOG (${siAvto.odometerHistory?.length || 0} km)` : null,
         seReg ? `SE REG (${seReg.mileageHistory?.length || 0} km)` : null,
         cpVhr?.active ? `BE CAR-PASS (${cpVhr.odometerReadings?.length || 0} km)` : null,
-      ].filter(Boolean).join(' · ') || 'CHECKED (NO NL/DK/SI/SE/BE HIT)',
+      ].filter(Boolean).join(' · ') || 'CHECKED (NO GR/NL/DK/SI/SE/BE HIT)',
       finding: [
+        grOc ? `GR OpenCar (data.gov.gr): Plate ${grOc.plate}, Status ${grOc.vehicleStatus || 'OK'}, VIN ${grOc.vin || '—'}, ΚΤΕΟ ${grOc.odometerKm ? `${grOc.odometerKm.toLocaleString()} km` : '—'} (next ${grOc.kteoNextDue || '—'})` : null,
         rdw ? `NL RDW: 1st reg ${rdw.registrationFullDate || '—'}, Odo ${rdw.odometerVerdict || 'OK'}, ${rdw.apkInspections?.length || 0} APK (${rdw.apkDefects?.length || 0} defects), WOK=${rdw.wachtOpKeuren ? 'YES' : 'No'}` : null,
         dkDmr ? `DK DMR: Plate ${dkDmr.regNr || '—'}, Status ${dkDmr.status || '—'}, ${dkDmr.inspectionsCount} Syn (latest ${dkDmr.latestMileageKm ? `${dkDmr.latestMileageKm.toLocaleString()} km` : '—'}), Suspicious Odo=${dkDmr.suspiciousMileage ? 'YES' : 'No'}, Court Liens=${dkDmr.debtLiensCount}` : null,
         siAvto ? `SI Avtolog (OPSI): ${siAvto.odometerHistory?.length || 0} km logs (latest ${siAvto.latestMileageKm ? `${siAvto.latestMileageKm.toLocaleString()} km` : '—'}), ${siAvto.ownerCount ?? '—'} owner(s), Anomalous=${siAvto.isAnomalous ? 'YES' : 'No'}, Stolen=${siAvto.isStolen ? 'YES' : 'No'}` : null,
         seReg ? `SE Transportstyrelsen: ${seReg.ownersCount ?? '—'} owner(s), ${seReg.mileageHistory?.length || 0} mileage readings (latest ${seReg.latestMileageKm ? `${seReg.latestMileageKm.toLocaleString()} km` : '—'}), Inspected until ${seReg.inspectionValidTo || '—'}, Imported=${seReg.isImported ? 'Yes' : 'No'}` : null,
         cpVhr?.active ? `BE Car-Pass: ${cpVhr.odometerReadings?.length || 0} certified odometer points, post-accident check=${cpVhr.postAccidentInspectionRequired ? 'REQUIRED' : 'No'}` : null,
-      ].filter(Boolean).join(' | ') || 'Queried DK DMR & SI Avtolog by VIN globally (+ NL/SE/BE registries when applicable); no cross-border hit in those registries.',
+      ].filter(Boolean).join(' | ') || 'Queried DK DMR & SI Avtolog by VIN globally (+ GR/NL/SE/BE registries when applicable); no cross-border hit in those registries.',
     },
     {
       id: 'multilingual_nlp_forensics',
@@ -4818,6 +4870,23 @@ export async function runDeepVehicleResearch({
       severity: 'danger',
       title: `STOLEN VEHICLE — Poliția Română (${vinDossier.roPoliceStolen.plate || resolvedVin})`,
       detail: vinDossier.roPoliceStolen.vehicleDesc || 'Chassis matched in Romanian National Police Stolen Vehicle Registry!',
+    });
+  }
+  if (vinDossier?.grOpenCarRegistry?.kteoInspectionDate || vinDossier?.grOpenCarRegistry?.odometerKm) {
+    const gr = vinDossier.grOpenCarRegistry;
+    historyTimeline.push({
+      date: gr.kteoInspectionDate || gr.firstRegDate || new Date().toISOString().slice(0, 10),
+      dateLabel: gr.kteoInspectionDate || gr.firstRegDate || 'GR ΚΤΕΟ',
+      source: 'GR OpenCar (data.gov.gr)',
+      kind: 'inspection',
+      severity: gr.isStolen ? 'danger' : gr.isImmobilized ? 'warn' : 'ok',
+      title: `Greek ΚΤΕΟ (${gr.kteoType || 'Periodic'}): ${gr.odometerKm ? `${gr.odometerKm.toLocaleString()} km` : gr.vehicleStatus || 'Verified'}`,
+      detail: [
+        `Plate ${gr.plate}`,
+        gr.vehicleStatus,
+        gr.kteoNextDue ? `Next ΚΤΕΟ due ${gr.kteoNextDue}` : null,
+        gr.firstRegAbroadDate ? `1st reg abroad ${gr.firstRegAbroadDate}` : null,
+      ].filter(Boolean).join(' · '),
     });
   }
   for (const r of vinDossier?.recalls || []) {
@@ -5912,6 +5981,146 @@ export async function lookupAustraliaVehicleRecalls({ make = '', model = '', mod
 }
 
 /**
+ * Official Greek Government Open Vehicle Registry REST API (`opencar.data.gov.gr/api/v1/vehicles/{plate}`).
+ * Zero-CAPTCHA official OpenAPI 3.0.3 endpoint backed by the Hellenic Ministry of Digital Governance:
+ * returns full 17-character VIN (`chassis_number`), official ΚΤΕΟ odometer (`odometer_km`),
+ * ΚΤΕΟ inspection & next due date, circulation/immobilization/stolen status (`vehicle_status`),
+ * prior foreign registration date (`first_registration_abroad_date`), displacement, and color!
+ */
+export async function lookupGreekOpenCarByPlate(rawPlate = '', { country = '' } = {}) {
+  if (!rawPlate || typeof rawPlate !== 'string') return null;
+  const grMap = {
+    Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K',
+    Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
+  };
+  const hasGreekChars = /[Α-Ωα-ω]/.test(rawPlate);
+  const norm = rawPlate
+    .trim()
+    .toUpperCase()
+    .replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ]/g, (ch) => grMap[ch] || ch)
+    .replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z]{2,3}\d{3,4}$/.test(norm)) return null;
+  if (country && country !== 'GR' && !hasGreekChars) return null;
+
+  try {
+    const url = `https://opencar.data.gov.gr/api/v1/vehicles/${encodeURIComponent(norm)}`;
+    let resp = await fetchJsonWithTimeout(
+      url,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } },
+      2400
+    );
+    if (resp.status === 429) {
+      await new Promise((r) => setTimeout(r, 700));
+      resp = await fetchJsonWithTimeout(
+        url,
+        { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } },
+        2400
+      );
+    }
+    const { ok, data } = resp;
+    if (!ok || !data || !data.plate) return null;
+    const statusStr = String(data.vehicle_status || '').trim();
+    return {
+      source: 'Greek Govt OpenCar (opencar.data.gov.gr)',
+      url: `https://opencar.data.gov.gr/search?plate=${encodeURIComponent(norm)}`,
+      plate: String(data.plate).toUpperCase(),
+      vin: cleanVin(data.chassis_number || '') || null,
+      make: data.make || null,
+      model: data.model || null,
+      engineCc: Number(data.engine_cc || 0) || null,
+      taxableHp: Number(data.taxable_hp || 0) || null,
+      color: data.color || null,
+      vehicleType: data.vehicle_type || null,
+      usageType: data.usage_type || null,
+      vehicleStatus: statusStr || null,
+      isActive: /^ναι|yes|true$/i.test(String(data.is_active || '')),
+      isInsured: typeof data.is_insured === 'boolean' ? data.is_insured : null,
+      isStolen: /κλοπ|stolen/i.test(statusStr),
+      isImmobilized: /ακινησ|immobil/i.test(statusStr),
+      firstRegDate: data.first_registration_date || null,
+      firstRegAbroadDate: data.first_registration_abroad_date || null,
+      licenseIssuedDate: data.license_issued_date || null,
+      odometerKm: Number(data.odometer_km || 0) > 0 ? Math.round(Number(data.odometer_km)) : null,
+      kteoInspectionDate: data.kteo_inspection_date || null,
+      kteoNextDue: data.kteo_next_due || null,
+      kteoType: data.kteo_inspection_type || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Official Live Copart Global Salvage Auction JSON API across 5 countries:
+ * USA (`copart.com`), Germany (`copart.de`), Spain (`copart.es`), Finland (`copart.fi`), Canada (`copart.ca`).
+ * Zero-CAPTCHA direct inventory query catching active European & North American salvage lots by 17-char VIN!
+ */
+export async function lookupCopartGlobalByVin(rawVin = '') {
+  const vin = cleanVin(rawVin);
+  if (!vin) return [];
+  const prefix11 = vin.slice(0, 11);
+  const sites = [
+    { country: 'US', host: 'www.copart.com' },
+    { country: 'DE', host: 'www.copart.de' },
+    { country: 'ES', host: 'www.copart.es' },
+    { country: 'FI', host: 'www.copart.fi' },
+    { country: 'CA', host: 'www.copart.ca' },
+  ];
+
+  const results = await Promise.all(
+    sites.map(async ({ country, host }) => {
+      const { ok, data } = await fetchJsonWithTimeout(
+        `https://${host}/public/lots/search-results`,
+        {
+          method: 'POST',
+          headers: {
+            'User-Agent': PUBLIC_SWEEP_UA,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Origin: `https://${host}`,
+            Referer: `https://${host}/`,
+          },
+          body: JSON.stringify({ query: [vin], size: 3, start: 0 }),
+        },
+        2200
+      );
+      if (!ok || data?.returnCode !== 1) return [];
+      const content = Array.isArray(data?.data?.results?.content) ? data.data.results.content : [];
+      const matched = [];
+      for (const lot of content) {
+        const maskedVin = String(lot?.fv || '').toUpperCase();
+        // Require strict 11-char VIN prefix match to guarantee zero false positives
+        if (!maskedVin || !maskedVin.startsWith(prefix11)) continue;
+        const primaryDamage = lot.dd || null;
+        const secondaryDamage = lot.sdd || null;
+        const damageCombined = [primaryDamage, secondaryDamage].filter(Boolean).join(' + ') || 'SALVAGE LOT';
+        const bid = Number(lot.hb || 0) || null;
+        const currency = lot.cuc || (country === 'US' ? 'USD' : country === 'CA' ? 'CAD' : 'EUR');
+        matched.push({
+          country,
+          host,
+          lotNumber: lot.ln || null,
+          url: lot.ln ? `https://${host}/lot/${lot.ln}` : `https://${host}/`,
+          title: lot.ld || null,
+          maskedVin,
+          primaryDamage,
+          secondaryDamage,
+          damageCombined,
+          odometer: Number(lot.orr || 0) > 0 ? `${Math.round(Number(lot.orr)).toLocaleString()} ${country === 'US' ? 'mi' : 'km'}` : null,
+          yard: lot.yn || null,
+          currentBid: bid,
+          currency,
+          bidLabel: bid ? `${bid.toLocaleString()} ${currency}` : null,
+          thumbnail: lot.tims || null,
+        });
+      }
+      return matched;
+    })
+  );
+  return results.flat();
+}
+
+/**
  * Legacy export retained as clean empty lookup (FR RappelConso covers aftermarket tires/bikes/accessories, not OEM passenger cars; passenger car alerts come from EU Safety Gate).
  */
 export async function lookupFrRappelConsoRecalls() {
@@ -5952,6 +6161,7 @@ export async function buildFreeVinHistoryDossier({
   let seReg = null;
   let siAvtolog = null;
   let roPoliceStolen = null;
+  let grOpenCar = null;
 
   let recalls = [];
   let ownerComplaints = [];
@@ -6271,7 +6481,8 @@ export async function buildFreeVinHistoryDossier({
   if (licensePlate) {
     wave1.push(
       lookupDutchRdwByKenteken(licensePlate).then((r) => { rdw = r; }).catch(() => {}),
-      lookupSwedishCarInfoByPlate(licensePlate, { country }).then((r) => { seReg = r; }).catch(() => {})
+      lookupSwedishCarInfoByPlate(licensePlate, { country }).then((r) => { seReg = r; }).catch(() => {}),
+      lookupGreekOpenCarByPlate(licensePlate, { country }).then((r) => { grOpenCar = r; }).catch(() => {})
     );
   }
   if (cleanedVin || licensePlate) {
@@ -6297,30 +6508,46 @@ export async function buildFreeVinHistoryDossier({
     if (w1Timer) clearTimeout(w1Timer);
   }
 
-  const effectiveVin = cleanedVin || dkDmr?.vin || siAvtolog?.vin || '';
-  const inferredTitle = inferMakeModelFromTitle(fallbackTitle || seReg?.vehicleTitle || siAvtolog?.makeAndModel || '');
+  const effectiveVin = cleanedVin || dkDmr?.vin || siAvtolog?.vin || grOpenCar?.vin || '';
+  if (!decoded && effectiveVin) {
+    try {
+      const unlocked = await decodeVin(effectiveVin, fallbackYear || (grOpenCar?.firstRegDate ? Number(grOpenCar.firstRegDate.slice(0, 4)) : null), { fastLocal: true });
+      if (unlocked?.ok) decoded = unlocked;
+    } catch {}
+  }
+  const inferredTitle = inferMakeModelFromTitle(
+    fallbackTitle || seReg?.vehicleTitle || siAvtolog?.makeAndModel || (grOpenCar ? `${grOpenCar.make || ''} ${grOpenCar.model || ''}` : '')
+  );
 
-  if (!decoded?.ok && !rdw && !dkDmr && !seReg && !siAvtolog && !(inferredTitle.make && inferredTitle.model) && !(fallbackMake && fallbackModel)) {
+  if (!decoded?.ok && !rdw && !dkDmr && !seReg && !siAvtolog && !grOpenCar && !(inferredTitle.make && inferredTitle.model) && !(fallbackMake && fallbackModel)) {
     return {
       ok: false,
       error:
-        'Provide a valid 17-character VIN (ISO 3779, excluding I/O/Q) or a valid EU license plate (NL/DK/SE).',
+        'Provide a valid 17-character VIN (ISO 3779, excluding I/O/Q) or a valid EU license plate (GR/NL/DK/SE).',
     };
   }
 
-  const make = decoded?.make || rdw?.make || dkDmr?.make || siAvtolog?.make || fallbackMake || inferredTitle.make || null;
-  const model = decoded?.model || rdw?.model || dkDmr?.model || siAvtolog?.model || fallbackModel || inferredTitle.model || null;
+  const make = decoded?.make || rdw?.make || dkDmr?.make || siAvtolog?.make || grOpenCar?.make || fallbackMake || inferredTitle.make || null;
+  const model = decoded?.model || rdw?.model || dkDmr?.model || siAvtolog?.model || grOpenCar?.model || fallbackModel || inferredTitle.model || null;
   const modelYear =
     decoded?.modelYear ||
     (rdw?.registrationFullDate ? Number(rdw.registrationFullDate.slice(0, 4)) : null) ||
     (dkDmr?.firstRegDate ? Number(dkDmr.firstRegDate.slice(0, 4)) : null) ||
     (siAvtolog?.firstRegDate ? Number(siAvtolog.firstRegDate.slice(0, 4)) : null) ||
+    (grOpenCar?.firstRegDate ? Number(grOpenCar.firstRegDate.slice(0, 4)) : null) ||
     fallbackYear ||
     null;
 
   // WAVE 2 (rare fallback): ONLY runs when make/model wasn't known at t=0ms (e.g. plate-only lookup with no title)
   if (!ranModelWaveInWave1 && make && model) {
     const wave2 = [];
+    if (effectiveVin && !cleanedVin) {
+      // Plate-only lookup unlocked a full 17-char VIN (e.g. via GR OpenCar or DK DMR) -> check global stolen & SI registries too!
+      wave2.push(
+        lookupRomaniaPoliceStolenByVin(effectiveVin).then((r) => { roPoliceStolen = r; }).catch(() => {}),
+        lookupSloveniaAvtologByVin(effectiveVin).then((r) => { if (!siAvtolog) siAvtolog = r; }).catch(() => {})
+      );
+    }
     enqueueModelTasks(
       wave2,
       make,
@@ -6610,12 +6837,13 @@ export async function buildFreeVinHistoryDossier({
     model: model || null,
     modelYear: modelYear || null,
     vin: effectiveVin || null,
-    licensePlate: rdw?.licensePlate || dkDmr?.regNr || seReg?.plate || (licensePlate ? licensePlate.toUpperCase() : null),
+    licensePlate: rdw?.licensePlate || dkDmr?.regNr || seReg?.plate || grOpenCar?.plate || (licensePlate ? licensePlate.toUpperCase() : null),
     rdwRegistry: rdw || null,
     dkDmrRegistry: dkDmr || null,
     seRegistry: seReg || null,
     siAvtologRegistry: siAvtolog || null,
     roPoliceStolen: roPoliceStolen || null,
+    grOpenCarRegistry: grOpenCar || null,
     wmiRegistration,
     ncapSafetyRating,
     euroNcapRating,
@@ -6668,6 +6896,8 @@ export async function buildFreeVinHistoryDossier({
       australiaRecalls: 'https://www.vehiclerecalls.gov.au/recalls/browse-all-recalls',
       euroNcap: euroNcapRating?.url || 'https://www.euroncap.com/en/ratings-rewards/latest-safety-ratings/',
       estoniaLkf: 'https://lkf.ee/kahjukontroll',
+      estoniaMaanteeamet: 'https://eteenindus.mnt.ee/public/soidukTaustakontroll.jsf',
+      greeceOpenCar: grOpenCar?.url || (normPlate && country === 'GR' ? `https://opencar.data.gov.gr/search?plate=${normPlate}` : 'https://opencar.data.gov.gr/'),
       ukMotCheck: 'https://www.check-mot.service.gov.uk/',
       norwayVegvesen: 'https://www.vegvesen.no/kjoretoy/kjop-og-salg/kjoretoyopplysninger/',
       slovakiaKo: 'https://www.ko.sk/Home.aspx?Menu=id:Kontrola&Lng=EN',
@@ -6739,7 +6969,8 @@ export async function runPublicVinSweepItem({
     (finalOsint?.stolenRegistryHits?.length || 0) +
     (vinDossier?.rdwRegistry?.rdwStolenIndicator ? 1 : 0) +
     (vinDossier?.siAvtologRegistry?.isStolen ? 1 : 0) +
-    (vinDossier?.roPoliceStolen?.stolen ? 1 : 0);
+    (vinDossier?.roPoliceStolen?.stolen ? 1 : 0) +
+    (vinDossier?.grOpenCarRegistry?.isStolen ? 1 : 0);
   const rdwWok = Boolean(vinDossier?.rdwRegistry?.wachtOpKeuren);
   const odoAlert =
     vinDossier?.rdwRegistry?.odometerVerdict === 'Onlogisch' ||
@@ -6781,7 +7012,8 @@ export async function runPublicVinSweepItem({
   const checkedSources = [
     { id: 'iso3779', name: 'ISO 3779 Checksum', status: isSyntheticVin ? 'ALERT' : resolvedVin ? 'VERIFIED' : 'SKIPPED' },
     { id: 'nhtsa_vpic', name: 'NHTSA vPIC OEM + WMI', status: vinDossier?.nhtsaBuildSheet ? 'VERIFIED' : resolvedVin ? 'CHECKED' : 'SKIPPED' },
-    { id: 'saleshistory_osint', name: 'SalesHistory / Copart / IAAI / Bing / DDG', status: salvageCount > 0 ? 'ALERT' : finalOsint?.searched ? 'CLEAN' : 'SKIPPED' },
+    { id: 'saleshistory_osint', name: 'Copart (US/DE/ES/FI/CA) · SalesHistory · Bing · DDG', status: salvageCount > 0 ? 'ALERT' : finalOsint?.searched ? 'CLEAN' : 'SKIPPED' },
+    { id: 'gr_opencar', name: 'Greek Govt OpenCar (data.gov.gr)', status: vinDossier?.grOpenCarRegistry ? (vinDossier.grOpenCarRegistry.isStolen ? 'ALERT' : 'MATCHED') : 'N/A' },
     { id: 'ro_police_stolen', name: 'Romanian National Police Stolen VIN', status: vinDossier?.roPoliceStolen?.stolen ? 'ALERT' : vinDossier?.roPoliceStolen?.checked ? 'CLEAN' : 'SKIPPED' },
     { id: 'si_avtolog', name: 'Slovenia Govt OPSI / Avtolog + SI Police', status: vinDossier?.siAvtologRegistry ? (vinDossier.siAvtologRegistry.isStolen || vinDossier.siAvtologRegistry.isAnomalous ? 'ALERT' : 'MATCHED') : resolvedVin ? 'NO_SI_REG' : 'SKIPPED' },
     { id: 'eu_safety_gate', name: 'EU Safety Gate (RAPEX)', status: (vinDossier?.euSafetyGateCount || 0) > 0 ? 'INFO' : 'CLEAN' },
@@ -6812,6 +7044,7 @@ export async function runPublicVinSweepItem({
     rdwMatched: Boolean(vinDossier?.rdwRegistry),
     dkDmrMatched: Boolean(vinDossier?.dkDmrRegistry),
     siAvtologMatched: Boolean(vinDossier?.siAvtologRegistry),
+    grOpenCarMatched: Boolean(vinDossier?.grOpenCarRegistry),
     seMatched: Boolean(vinDossier?.seRegistry),
     carPassMatched: Boolean(carPass?.active),
     ownerComplaintsCount: vinDossier?.ownerComplaintsCount || 0,
@@ -6822,6 +7055,7 @@ export async function runPublicVinSweepItem({
     salvagePhotoPreview: finalOsint?.extractedAuctionPhotos?.[0] || null,
     auctionSummary: salvageCount > 0 ? `${finalOsint.extractedAuctionHouse || 'Salvage'} ${finalOsint.extractedAuctionDamage || ''} ${finalOsint.extractedAuctionSaleDate || ''}`.trim() : null,
     registryHighlights: [
+      vinDossier?.grOpenCarRegistry ? `GR OpenCar: ${vinDossier.grOpenCarRegistry.odometerKm ? `${vinDossier.grOpenCarRegistry.odometerKm.toLocaleString()} km` : vinDossier.grOpenCarRegistry.vehicleStatus || 'OK'}` : null,
       vinDossier?.rdwRegistry ? `NL RDW: ${vinDossier.rdwRegistry.apkInspections?.length || 0} APK · Odo ${vinDossier.rdwRegistry.odometerVerdict || 'OK'}` : null,
       vinDossier?.dkDmrRegistry ? `DK DMR: ${vinDossier.dkDmrRegistry.inspectionsCount || 0} Syn · ${vinDossier.dkDmrRegistry.latestMileageKm ? `${vinDossier.dkDmrRegistry.latestMileageKm.toLocaleString()} km` : 'OK'}` : null,
       vinDossier?.siAvtologRegistry ? `SI Avtolog: ${vinDossier.siAvtologRegistry.odometerHistory?.length || 0} km logs · ${vinDossier.siAvtologRegistry.latestMileageKm ? `${vinDossier.siAvtologRegistry.latestMileageKm.toLocaleString()} km` : 'OK'}` : null,

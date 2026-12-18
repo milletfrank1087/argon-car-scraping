@@ -1010,10 +1010,11 @@ function runSingleStatutoryScenario({
   // Statutory EU VAT Directive 2006/112/EC Art. 2(2)(b) & Greek VAT Code ν. 5144/2024 Άρθρο 11 §4:
   // A land motor vehicle is a "New Means of Transport" (ΚΜΜ, owing 24% Greek VAT) if EITHER:
   //   (a) ≤ 6 months since first registration, OR
-  //   (b) ≤ 6,000 km driven — REGARDLESS of vehicle age (except Historic ≥30y TARIC 97.05).
+  //   (b) ≤ 6,000 km driven — REGARDLESS of vehicle age (except Historic ≥30y TARIC 97.05) AND
+  //       REGARDLESS of whether a dealer advertises Margin Scheme (Art. 52 is legally barred on NMT!).
   const isNewTransport =
     vatRegime === 'new_transport' ||
-    ((vatRegime === 'auto' || vatRegime === 'eu_vat_invoice') &&
+    ((vatRegime === 'auto' || vatRegime === 'eu_vat_invoice' || vatRegime === 'margin_scheme') &&
       !isHistoric30 &&
       (ageMonths <= 6 || (effectiveKm != null && effectiveKm >= 0 && effectiveKm <= 6000)));
 
@@ -1032,11 +1033,18 @@ function runSingleStatutoryScenario({
     vatEur = Math.round((netPrice + shippingEur) * 0.24);
     vatRegimeLabel = `EU Net Acquisition: -${Math.round(geo.vat * 100)}% Origin VAT + 24% Greek Customs VAT`;
   } else if (isNewTransport) {
-    // New Means of Transport (<6 months OR <6,000 km — ν. 5144/2024 Art. 11 §4): Owes 24% Greek VAT!
-    const netPrice = Math.round(purchaseEur / (1 + geo.vat));
-    foreignVatCreditEur = purchaseEur - netPrice;
-    vatEur = Math.round((netPrice + shippingEur) * 0.24);
-    vatRegimeLabel = 'New Means of Transport (<6m or <6,000 km — ν. 5144/2024: 24% Greek VAT due at Customs)';
+    // New Means of Transport (≤6 months OR ≤6,000 km — ν. 5144/2024 Art. 11 §4): Owes 24% Greek VAT!
+    if (vatRegime === 'margin_scheme') {
+      // Margin-scheme / private-seller NMT: origin VAT is non-deductible on invoice unless dealer issues 0% intra-EU export invoice
+      foreignVatCreditEur = 0;
+      vatEur = Math.round((purchaseEur + shippingEur) * 0.24);
+      vatRegimeLabel = 'New Means of Transport (≤6m or ≤6,000 km — ν. 5144/2024 overrides Margin Scheme: 24% GR VAT due; demand 0% net EU export invoice!)';
+    } else {
+      const netPrice = Math.round(purchaseEur / (1 + geo.vat));
+      foreignVatCreditEur = purchaseEur - netPrice;
+      vatEur = Math.round((netPrice + shippingEur) * 0.24);
+      vatRegimeLabel = 'New Means of Transport (≤6m or ≤6,000 km — ν. 5144/2024: 24% Greek VAT due at Customs)';
+    }
   }
 
   const adminFeesEur = 600;
@@ -1115,7 +1123,7 @@ export function calculateGreekImport(item, query = '', overrides = {}) {
   const countryCode = resolveCountryCode(overrides.country || item.country);
   const geo = COUNTRY_CONFIG[countryCode] || COUNTRY_CONFIG.EU;
 
-  if ((countryCode === 'GR' || item.marketplace === 'car.gr') && !overrides.forceImport) {
+  if ((countryCode === 'GR' || item.marketplace === 'car.gr' || item.marketplace === 'xe.gr') && !overrides.forceImport) {
     return {
       isDomesticGreek: true,
       originCountry: 'GR',
