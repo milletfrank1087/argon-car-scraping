@@ -1013,7 +1013,9 @@ function runSingleStatutoryScenario({
   //   (b) ≤ 6,000 km driven — REGARDLESS of vehicle age (except Historic ≥30y TARIC 97.05).
   const isNewTransport =
     vatRegime === 'new_transport' ||
-    (vatRegime === 'auto' && !isHistoric30 && (ageMonths <= 6 || (effectiveKm > 0 && effectiveKm <= 6000)));
+    ((vatRegime === 'auto' || vatRegime === 'eu_vat_invoice') &&
+      !isHistoric30 &&
+      (ageMonths <= 6 || (effectiveKm != null && effectiveKm >= 0 && effectiveKm <= 6000)));
 
   let vatEur = 0;
   let foreignVatCreditEur = 0;
@@ -1220,7 +1222,7 @@ export function calculateGreekImport(item, query = '', overrides = {}) {
   const vatRegime =
     overrides.vatRegime ||
     item.vatRegime ||
-    (item.vatDeductible ? 'eu_vat_invoice' : item.marginScheme ? 'margin_scheme' : 'auto');
+    (item.marginScheme ? 'margin_scheme' : 'auto');
 
   const allowanceKm = (15000 * midAgeMonths) / 12;
   const rawKm = overrides.mileageKm != null ? Number(overrides.mileageKm) : item.mileageKm;

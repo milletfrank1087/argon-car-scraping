@@ -98,7 +98,7 @@ Every discovered VIN (and EU license plate) is checked **fresh and strictly unca
 ## 5. Verification, Tests & Key Endpoints
 
 - `node test-search-variants.mjs` — 53 offline unit & regression tests (EU-27 enforcement, 56-portal registry, anti-hex-hash VIN protection, prefixed AutoScout24 `offerReference` VINs, EU VDS patterns, generation filtering, EU Safety Gate XML, Nordic `<dt>/<dd>` extraction, sidebar isolation, crash negations, dedup twin merging, manual VIN endpoint).
-- `node test-greek-accuracy.mjs` — 104 statutory Greek customs accuracy benchmarks (including 2026 `ν. 5144/2024` NMT VAT, Euro 6e-bis `ED`/`EE`, all 27 EU countries, and `ν. 5313/2026 Art. 10` Jan 1, 2027 2× PHEV sunset cliff).
+- `node test-greek-accuracy.mjs` — 105 statutory Greek customs accuracy benchmarks (including 2026 `ν. 5144/2024` NMT VAT on 0–6,000 km & vatDeductible showroom cars, Euro 6e-bis `ED`/`EE`, all 27 EU countries, and `ν. 5313/2026 Art. 10` Jan 1, 2027 2× PHEV sunset cliff).
 - Key API Endpoints:
   - `GET /health` · `GET /api/portals`
   - `GET /search-stream?q=...` · `GET /search?q=...`

@@ -332,6 +332,9 @@ const dec2026Phev = calc.calculateGreekImport({ title: 'BMW i8 Coupe', year: 201
 const hasSunsetAlert = (dec2026Phev.statutoryCliffs?.alerts || []).some((a) => a.code === 'HYBRID_2027_SUNSET_CLIFF');
 addTest('T104', '13. 2026 Statutory Compliance Updates', 'Dec 2026 BMW i8 PHEV ≤50g emits ν. 5313/2026 Art. 10 Jan 1, 2027 2× Tax Sunset Warning', hasSunsetAlert ? 1 : 0, 1, 'ν. 5313/2026 Άρθρο 10 & Ε.2039/2026');
 
+const newCarVatDed = calc.calculateGreekImport({ title: 'Chevrolet Corvette C8 6.2 V8', year: 2026, registration: '02/2026', mileageKm: 0, priceEur: 99000, country: 'DE', fuelType: 'petrol', cc: 6162, co2: 317, vatDeductible: true }, '', { clearanceDate: '2026-12-18', extrasEur: 0 });
+addTest('T105', '13. 2026 Statutory Compliance Updates', 'ν. 5144/2024 Art. 11 §4: 0-km showroom car (>6m, vatDeductible=true) still triggers 24% GR VAT', newCarVatDed.vatEur > 0 ? 1 : 0, 1, 'ν. 5144/2024 Άρθρο 11 §4');
+
 const exactMatches = tests.filter((t) => Math.abs(t.diff) <= 0.01).length;
 const meanAbsError = +(tests.reduce((s, t) => s + Math.abs(t.diff), 0) / tests.length).toFixed(2);
 const meanPctError = +(tests.reduce((s, t) => s + t.pct, 0) / tests.length).toFixed(4);
