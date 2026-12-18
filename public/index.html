@@ -5939,7 +5939,7 @@
         cb.checked = detectedIds.has(cb.value);
       }
 
-      const activeSearchQ = document.getElementById('searchInput')?.value?.trim() || '';
+      const activeSearchQ = document.getElementById('qInput')?.value?.trim() || '';
       window._activeDossierListingItem = { ...item, _calcQuery: item.bodyStyleMatch === 'unconfirmed' ? '' : activeSearchQ };
       window._activeDossierVerdictHtml = null;
       const vinBadge = document.getElementById('dossierVinHeaderBadge');
