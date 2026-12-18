@@ -6693,7 +6693,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v6.6-eu27-${PORTAL_CATALOG.length}-portals-zero-cold-timeout`,
+            build: `v6.7-worldwide-17-source-vin-zero-hang`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,

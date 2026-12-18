@@ -3292,9 +3292,11 @@ export async function runOpenRouterSemanticForensics({
   let parsedLlm = null;
   let costUsd = null;
 
-  if (apiKey) {
+  // Only invoke external OpenRouter LLM when there is meaningful seller commentary to analyze
+  // (or user explicitly provided their own key), capped at 3.0s so History & Safety stays snappy (<4.5s).
+  if (apiKey && (String(sellerDescription || '').trim().length >= 60 || Boolean(openRouterKey))) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const timer = setTimeout(() => ctrl.abort(), 3000);
     try {
       const promptPayload = {
         vehicle: {
@@ -5937,14 +5939,363 @@ export async function buildFreeVinHistoryDossier({
   activeListings = [],
 } = {}) {
   const cleanedVin = cleanVin(vin);
-  const [decoded, rdw, dkDmr, seReg, siAvtolog, roPoliceStolen] = await Promise.all([
-    cleanedVin ? decodeVin(cleanedVin, fallbackYear, { fastLocal: false }) : Promise.resolve(null),
-    licensePlate ? lookupDutchRdwByKenteken(licensePlate) : Promise.resolve(null),
-    cleanedVin || licensePlate ? lookupDanishDmrByVinOrPlate({ vin: cleanedVin, licensePlate, country }) : Promise.resolve(null),
-    licensePlate ? lookupSwedishCarInfoByPlate(licensePlate, { country }) : Promise.resolve(null),
-    cleanedVin ? lookupSloveniaAvtologByVin(cleanedVin) : Promise.resolve(null),
-    cleanedVin ? lookupRomaniaPoliceStolenByVin(cleanedVin) : Promise.resolve(null),
-  ]);
+  // Instant (<1ms) local ISO/VDS + title inference lets us launch ALL 16+ worldwide APIs in ONE single parallel wave!
+  const localDecoded = cleanedVin ? await decodeVin(cleanedVin, fallbackYear, { fastLocal: true }) : null;
+  const earlyInferred = inferMakeModelFromTitle(fallbackTitle);
+  const earlyMake = localDecoded?.make || fallbackMake || earlyInferred.make || null;
+  const earlyModel = localDecoded?.model || fallbackModel || earlyInferred.model || null;
+  const earlyYear = localDecoded?.modelYear || fallbackYear || null;
+
+  let decoded = localDecoded;
+  let rdw = null;
+  let dkDmr = null;
+  let seReg = null;
+  let siAvtolog = null;
+  let roPoliceStolen = null;
+
+  let recalls = [];
+  let ownerComplaints = [];
+  let complaintsSummary = null;
+  let ncapSafetyRating = null;
+  let euroNcapRating = null;
+  let epaTelemetry = null;
+  let wmiRegistration = null;
+  let ademeSpecs = null;
+  let euSafetyGateCount = 0;
+  let ukDvsaRecallsCount = 0;
+  let transportCanadaRecallsCount = 0;
+  let auRecallsCount = 0;
+  let frRappelConsoCount = 0;
+
+  const enqueueModelTasks = (taskArr, mMake, mModel, mYear, mFuel = '', mTypeApproval = '') => {
+    if (!mMake || !mModel) return;
+    const cleanModel = String(mModel).split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
+    const cleanMake = String(mMake).split(/[\s/-]+/)[0].replace(/[^a-zA-Z0-9]/g, '');
+
+    taskArr.push(
+      (async () => {
+        try {
+          const sgHits = await lookupEuSafetyGateRecalls({
+            make: mMake,
+            model: mModel,
+            modelYear: mYear,
+            euTypeApprovalNumber: mTypeApproval,
+            maxWaitMs: 1800,
+          });
+          if (sgHits.length > 0) {
+            euSafetyGateCount = sgHits.length;
+            recalls.push(...sgHits);
+          }
+        } catch {}
+      })(),
+      (async () => {
+        try {
+          const dvsaHits = await lookupUkDvsaRecalls({ make: mMake, model: mModel, modelYear: mYear });
+          if (dvsaHits.length > 0) {
+            ukDvsaRecallsCount = dvsaHits.length;
+            recalls.push(...dvsaHits);
+          }
+        } catch {}
+      })(),
+      (async () => {
+        try {
+          const tcHits = await lookupTransportCanadaRecalls({ make: mMake, model: mModel, modelYear: mYear });
+          if (tcHits.length > 0) {
+            transportCanadaRecallsCount = tcHits.length;
+            recalls.push(...tcHits);
+          }
+        } catch {}
+      })(),
+      (async () => {
+        try {
+          const auHits = await lookupAustraliaVehicleRecalls({ make: mMake, model: mModel, modelYear: mYear });
+          if (auHits.length > 0) {
+            auRecallsCount = auHits.length;
+            recalls.push(...auHits);
+          }
+        } catch {}
+      })(),
+      (async () => {
+        try {
+          euroNcapRating = await lookupEuroNcapRating({ make: mMake, model: mModel, modelYear: mYear });
+        } catch {}
+      })(),
+      (async () => {
+        try {
+          ademeSpecs = await lookupAdemeCarSpecs({
+            make: mMake,
+            model: mModel,
+            fuelType: mFuel,
+          });
+        } catch {}
+      })()
+    );
+
+    if (mYear) {
+      taskArr.push(
+        (async () => {
+          const recUrl = `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(mYear)}`;
+          const { ok, data: recJson } = await fetchJsonWithTimeout(recUrl, {}, 2400);
+          if (ok && recJson) {
+            const liveRecalls = (recJson?.results || []).map((r) => ({
+              campaignNumber: r.NHTSACampaignNumber || 'NHTSA-RECALL',
+              authority: 'US NHTSA DOT',
+              reportDate: r.ReportReceivedDate || null,
+              component: r.Component || 'Vehicle System',
+              summary: r.Summary || '',
+              consequence: r.Consequence || null,
+              remedy: r.Remedy || null,
+              parkIt: Boolean(r.parkIt),
+              parkOutSide: Boolean(r.parkOutSide),
+              overTheAirUpdate: Boolean(r.overTheAirUpdate),
+            }));
+            recalls.push(...liveRecalls);
+          }
+        })(),
+        (async () => {
+          const compUrl = `https://api.nhtsa.gov/complaints/complaintsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(mYear)}`;
+          const { ok, data: compJson } = await fetchJsonWithTimeout(compUrl, {}, 2400);
+          if (ok && compJson) {
+            const allResults = compJson?.results || [];
+            let crashIncidentsCount = 0;
+            let fireIncidentsCount = 0;
+            let totalInjuriesCount = 0;
+            let totalDeathsCount = 0;
+            let exactVdsYearMatchesCount = 0;
+            const compFreq = {};
+
+            const enriched = allResults.map((c) => {
+              const compName = String(c.components || 'VEHICLE SYSTEM').split(',')[0].trim();
+              compFreq[compName] = (compFreq[compName] || 0) + 1;
+              if (c.crash) crashIncidentsCount++;
+              if (c.fire) fireIncidentsCount++;
+              totalInjuriesCount += Number(c.numberOfInjuries || 0);
+              totalDeathsCount += Number(c.numberOfDeaths || 0);
+
+              const cVin = c.vin ? String(c.vin).toUpperCase().trim() : null;
+              const isExactVdsYearMatch = Boolean(
+                cleanedVin &&
+                  cVin &&
+                  cVin.length >= 10 &&
+                  cVin.slice(0, 8) === cleanedVin.slice(0, 8) &&
+                  cVin[9] === cleanedVin[9]
+              );
+              if (isExactVdsYearMatch) exactVdsYearMatchesCount++;
+
+              return {
+                odiNumber: c.odiNumber,
+                vinPrefix: cVin,
+                isExactVdsYearMatch,
+                components: c.components || 'VEHICLE SYSTEM',
+                crash: Boolean(c.crash),
+                fire: Boolean(c.fire),
+                injuries: Number(c.numberOfInjuries || 0),
+                deaths: Number(c.numberOfDeaths || 0),
+                dateOfIncident: c.dateOfIncident ? String(c.dateOfIncident).slice(0, 10) : null,
+                summary: (c.summary || '').slice(0, 260),
+              };
+            });
+
+            enriched.sort((a, b) => {
+              if (a.isExactVdsYearMatch !== b.isExactVdsYearMatch) return a.isExactVdsYearMatch ? -1 : 1;
+              if (a.fire !== b.fire) return a.fire ? -1 : 1;
+              if (a.crash !== b.crash) return a.crash ? -1 : 1;
+              return 0;
+            });
+
+            ownerComplaints = enriched.slice(0, 8);
+            const topFailureComponents = Object.entries(compFreq)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 4)
+              .map(([component, count]) => ({ component, count }));
+
+            complaintsSummary = {
+              totalComplaintsCount: allResults.length,
+              exactVdsYearMatchesCount,
+              crashIncidentsCount,
+              fireIncidentsCount,
+              totalInjuriesCount,
+              totalDeathsCount,
+              topFailureComponents,
+            };
+          }
+        })(),
+        (async () => {
+          const srListUrl = `https://api.nhtsa.gov/SafetyRatings/modelyear/${encodeURIComponent(mYear)}/make/${encodeURIComponent(cleanMake)}/model/${encodeURIComponent(cleanModel)}`;
+          const { ok: srOk, data: srListJson } = await fetchJsonWithTimeout(srListUrl, {}, 2000);
+          if (srOk && srListJson) {
+            const results = srListJson?.Results || [];
+            const bodyHint = String(decoded?.body || decoded?.nhtsaBuildSheet?.bodyClass || '').toLowerCase();
+            const chosen =
+              results.find((v) =>
+                bodyHint.includes('cabrio') || bodyHint.includes('roadster') || bodyHint.includes('convertible')
+                  ? /convertible|cabrio|roadster/i.test(v.VehicleDescription || '')
+                  : /2\s*dr|coupe/i.test(v.VehicleDescription || '')
+              ) || results[0];
+            if (chosen?.VehicleId) {
+              const { ok: detOk, data: srDetailJson } = await fetchJsonWithTimeout(
+                `https://api.nhtsa.gov/SafetyRatings/VehicleId/${chosen.VehicleId}`,
+                {},
+                1800
+              );
+              if (detOk && srDetailJson) {
+                const d = srDetailJson?.Results?.[0];
+                if (d) {
+                  ncapSafetyRating = {
+                    vehicleId: d.VehicleId,
+                    vehicleDescription: d.VehicleDescription || chosen.VehicleDescription,
+                    overallStars: d.OverallRating && d.OverallRating !== 'Not Rated' ? Number(d.OverallRating) : null,
+                    frontCrashStars:
+                      d.OverallFrontCrashRating && d.OverallFrontCrashRating !== 'Not Rated'
+                        ? Number(d.OverallFrontCrashRating)
+                        : null,
+                    sideCrashStars:
+                      d.OverallSideCrashRating && d.OverallSideCrashRating !== 'Not Rated'
+                        ? Number(d.OverallSideCrashRating)
+                        : null,
+                    rolloverStars:
+                      d.RolloverRating && d.RolloverRating !== 'Not Rated' ? Number(d.RolloverRating) : null,
+                    rolloverPossibilityPct: d.RolloverPossibility
+                      ? +(Number(d.RolloverPossibility) * 100).toFixed(1)
+                      : null,
+                    sidePoleStars:
+                      d.SidePoleCrashRating && d.SidePoleCrashRating !== 'Not Rated'
+                        ? Number(d.SidePoleCrashRating)
+                        : null,
+                    frontCrashPictureUrl: d.FrontCrashPicture || null,
+                    sideCrashPictureUrl: d.SideCrashPicture || null,
+                    complaintsCount: Number(d.ComplaintsCount ?? 0),
+                    recallsCount: Number(d.RecallsCount ?? 0),
+                    investigationsCount: Number(d.InvestigationCount ?? 0),
+                  };
+                }
+              }
+            }
+          }
+        })(),
+        (async () => {
+          const menuUrl = `https://www.fueleconomy.gov/ws/rest/vehicle/menu/options?year=${encodeURIComponent(mYear)}&make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}`;
+          const { ok: mOk, data: menuJson } = await fetchJsonWithTimeout(menuUrl, { headers: { Accept: 'application/json' } }, 2400);
+          if (mOk && menuJson) {
+            const rawItems = menuJson?.menuItem
+              ? Array.isArray(menuJson.menuItem)
+                ? menuJson.menuItem
+                : [menuJson.menuItem]
+              : [];
+            if (rawItems.length > 0) {
+              const targetCyl = decoded?.nhtsaBuildSheet?.cylinders || (decoded?.cc >= 4500 ? 8 : decoded?.cc >= 2800 ? 6 : 4);
+              const targetTrans = String(decoded?.nhtsaBuildSheet?.transmissionStyle || '').toLowerCase();
+              const matchedItem =
+                rawItems.find((item) => {
+                  const txt = String(item.text || '').toLowerCase();
+                  const cylOk = targetCyl ? txt.includes(`${targetCyl} cyl`) : true;
+                  const transOk = targetTrans.includes('manual')
+                    ? txt.includes('man')
+                    : targetTrans.includes('auto')
+                      ? txt.includes('auto')
+                      : true;
+                  return cylOk && transOk;
+                }) ||
+                rawItems.find((item) => String(item.text || '').toLowerCase().includes(`${targetCyl} cyl`)) ||
+                rawItems[0];
+
+              if (matchedItem?.value) {
+                const { ok: vOk, data: v } = await fetchJsonWithTimeout(
+                  `https://www.fueleconomy.gov/ws/rest/vehicle/${matchedItem.value}`,
+                  { headers: { Accept: 'application/json' } },
+                  1800
+                );
+                if (vOk && v) {
+                  const co2Gpm = Number(v.co2TailpipeGpm || v.co2 || 0);
+                  const co2Gkm = co2Gpm > 0 ? Math.round(co2Gpm / 1.609344) : null;
+                  const combMpg = Number(v.comb08 || 0);
+                  const lPer100Km = combMpg > 0 ? +(235.214583 / combMpg).toFixed(1) : null;
+                  epaTelemetry = {
+                    epaVehicleId: Number(v.id || matchedItem.value),
+                    optionDescription: matchedItem.text || null,
+                    co2Gkm,
+                    co2Gpm: co2Gpm > 0 ? Math.round(co2Gpm) : null,
+                    combMpg: combMpg || null,
+                    cityMpg: Number(v.city08 || 0) || null,
+                    highwayMpg: Number(v.highway08 || 0) || null,
+                    lPer100Km,
+                    cylinders: Number(v.cylinders || 0) || null,
+                    displacementL: Number(v.displ || 0) || null,
+                    drive: v.drive || null,
+                    transmissionDesc: v.trany || null,
+                    fuelType: v.fuelType1 || v.fuelType || null,
+                    annualFuelCostUsd: Number(v.fuelCost08 || 0) || null,
+                    guzzlerTax: Boolean(v.guzzler && String(v.guzzler).trim() !== ''),
+                  };
+                }
+              }
+            }
+          }
+        })()
+      );
+    }
+  };
+
+  // WAVE 1: Launch ALL VIN/plate registries + WMI + (when make/model known upfront) ALL recall/NCAP/emissions APIs in parallel!
+  const wave1 = [];
+  if (cleanedVin) {
+    wave1.push(
+      decodeVin(cleanedVin, fallbackYear, { fastLocal: false }).then((d) => { if (d?.ok) decoded = d; }).catch(() => {}),
+      lookupSloveniaAvtologByVin(cleanedVin).then((r) => { siAvtolog = r; }).catch(() => {}),
+      lookupRomaniaPoliceStolenByVin(cleanedVin).then((r) => { roPoliceStolen = r; }).catch(() => {}),
+      (async () => {
+        const wmi3 = cleanedVin.slice(0, 3);
+        const { ok, data: wmiJson } = await fetchJsonWithTimeout(
+          `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeWMI/${wmi3}?format=json`,
+          {},
+          2000
+        );
+        if (ok && wmiJson) {
+          const r0 = wmiJson?.Results?.[0];
+          if (r0 && (r0.ManufacturerName || r0.Make)) {
+            wmiRegistration = {
+              wmi: wmi3,
+              manufacturerName: r0.ManufacturerName || null,
+              parentCompanyName: r0.ParentCompanyName || null,
+              vehicleType: r0.VehicleType || null,
+              country: r0.Country || localDecoded?.originCountry || null,
+              createdOn: r0.CreatedOn ? String(r0.CreatedOn).slice(0, 10) : null,
+              updatedOn: r0.UpdatedOn ? String(r0.UpdatedOn).slice(0, 10) : null,
+              url: r0.URL || null,
+            };
+          }
+        }
+      })()
+    );
+  }
+  if (licensePlate) {
+    wave1.push(
+      lookupDutchRdwByKenteken(licensePlate).then((r) => { rdw = r; }).catch(() => {}),
+      lookupSwedishCarInfoByPlate(licensePlate, { country }).then((r) => { seReg = r; }).catch(() => {})
+    );
+  }
+  if (cleanedVin || licensePlate) {
+    wave1.push(
+      lookupDanishDmrByVinOrPlate({ vin: cleanedVin, licensePlate, country }).then((r) => { dkDmr = r; }).catch(() => {})
+    );
+  }
+
+  let ranModelWaveInWave1 = false;
+  if (earlyMake && earlyModel) {
+    ranModelWaveInWave1 = true;
+    enqueueModelTasks(wave1, earlyMake, earlyModel, earlyYear, localDecoded?.fuel || '');
+  }
+
+  if (wave1.length > 0) {
+    let w1Timer = null;
+    await Promise.race([
+      Promise.allSettled(wave1),
+      new Promise((resolve) => {
+        w1Timer = setTimeout(resolve, 4000);
+      }),
+    ]);
+    if (w1Timer) clearTimeout(w1Timer);
+  }
 
   const effectiveVin = cleanedVin || dkDmr?.vin || siAvtolog?.vin || '';
   const inferredTitle = inferMakeModelFromTitle(fallbackTitle || seReg?.vehicleTitle || siAvtolog?.makeAndModel || '');
@@ -5966,6 +6317,27 @@ export async function buildFreeVinHistoryDossier({
     (siAvtolog?.firstRegDate ? Number(siAvtolog.firstRegDate.slice(0, 4)) : null) ||
     fallbackYear ||
     null;
+
+  // WAVE 2 (rare fallback): ONLY runs when make/model wasn't known at t=0ms (e.g. plate-only lookup with no title)
+  if (!ranModelWaveInWave1 && make && model) {
+    const wave2 = [];
+    enqueueModelTasks(
+      wave2,
+      make,
+      model,
+      modelYear,
+      decoded?.fuel || rdw?.fuelDescription || '',
+      rdw?.euTypeApprovalNumber || dkDmr?.euTypeApprovalNumber || ''
+    );
+    let w2Timer = null;
+    await Promise.race([
+      Promise.allSettled(wave2),
+      new Promise((resolve) => {
+        w2Timer = setTimeout(resolve, 2800);
+      }),
+    ]);
+    if (w2Timer) clearTimeout(w2Timer);
+  }
 
   // Query live NHTSA Safety Recalls API + European KBA / EU Safety Gate (RAPEX) database
   const EU_KBA_RECALL_CATALOG = [
@@ -6049,20 +6421,6 @@ export async function buildFreeVinHistoryDossier({
     },
   ];
 
-  let recalls = [];
-  let ownerComplaints = [];
-  let complaintsSummary = null;
-  let ncapSafetyRating = null;
-  let euroNcapRating = null;
-  let epaTelemetry = null;
-  let wmiRegistration = null;
-  let ademeSpecs = null;
-  let euSafetyGateCount = 0;
-  let ukDvsaRecallsCount = 0;
-  let transportCanadaRecallsCount = 0;
-  let auRecallsCount = 0;
-  let frRappelConsoCount = 0;
-
   if (Array.isArray(rdw?.rdwRecallCampaigns) && rdw.rdwRecallCampaigns.length > 0) {
     recalls.push(
       ...rdw.rdwRecallCampaigns.map((rc) => ({
@@ -6095,321 +6453,6 @@ export async function buildFreeVinHistoryDossier({
         }))
       );
     }
-  }
-
-  const parallelTasks = [];
-
-  if (cleanedVin && cleanedVin.length >= 3) {
-    parallelTasks.push(
-      (async () => {
-        const wmi3 = cleanedVin.slice(0, 3);
-        const { ok, data: wmiJson } = await fetchJsonWithTimeout(
-          `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeWMI/${wmi3}?format=json`,
-          {},
-          2000
-        );
-        if (ok && wmiJson) {
-          const r0 = wmiJson?.Results?.[0];
-          if (r0 && (r0.ManufacturerName || r0.Make)) {
-            wmiRegistration = {
-              wmi: wmi3,
-              manufacturerName: r0.ManufacturerName || null,
-              parentCompanyName: r0.ParentCompanyName || null,
-              vehicleType: r0.VehicleType || null,
-              country: r0.Country || decoded?.originCountry || null,
-              createdOn: r0.CreatedOn ? String(r0.CreatedOn).slice(0, 10) : null,
-              updatedOn: r0.UpdatedOn ? String(r0.UpdatedOn).slice(0, 10) : null,
-              url: r0.URL || null,
-            };
-          }
-        }
-      })()
-    );
-  }
-
-  if (make && model) {
-    const cleanModel = String(model).split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
-    const cleanMake = String(make).split(/[\s/-]+/)[0].replace(/[^a-zA-Z0-9]/g, '');
-
-    // Year-independent official EU, Euro NCAP, AU, UK, CA & FR Government Safety/Emissions APIs
-    parallelTasks.push(
-      (async () => {
-        try {
-          const sgHits = await lookupEuSafetyGateRecalls({
-            make,
-            model,
-            modelYear,
-            euTypeApprovalNumber: rdw?.euTypeApprovalNumber || dkDmr?.euTypeApprovalNumber || '',
-            maxWaitMs: 2000,
-          });
-          if (sgHits.length > 0) {
-            euSafetyGateCount = sgHits.length;
-            recalls.push(...sgHits);
-          }
-        } catch {}
-      })(),
-      (async () => {
-        try {
-          const dvsaHits = await lookupUkDvsaRecalls({ make, model, modelYear });
-          if (dvsaHits.length > 0) {
-            ukDvsaRecallsCount = dvsaHits.length;
-            recalls.push(...dvsaHits);
-          }
-        } catch {}
-      })(),
-      (async () => {
-        try {
-          const tcHits = await lookupTransportCanadaRecalls({ make, model, modelYear });
-          if (tcHits.length > 0) {
-            transportCanadaRecallsCount = tcHits.length;
-            recalls.push(...tcHits);
-          }
-        } catch {}
-      })(),
-      (async () => {
-        try {
-          const auHits = await lookupAustraliaVehicleRecalls({ make, model, modelYear });
-          if (auHits.length > 0) {
-            auRecallsCount = auHits.length;
-            recalls.push(...auHits);
-          }
-        } catch {}
-      })(),
-      (async () => {
-        try {
-          euroNcapRating = await lookupEuroNcapRating({ make, model, modelYear });
-        } catch {}
-      })(),
-      (async () => {
-        try {
-          ademeSpecs = await lookupAdemeCarSpecs({
-            make,
-            model,
-            fuelType: decoded?.fuel || rdw?.fuelDescription || '',
-          });
-        } catch {}
-      })()
-    );
-
-    if (modelYear) {
-      parallelTasks.push(
-      // 1. Live NHTSA Recalls API (always runs and merges alongside EU KBA catalog)
-      (async () => {
-        const recUrl = `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(modelYear)}`;
-        const { ok, data: recJson } = await fetchJsonWithTimeout(recUrl, {}, 2200);
-        if (ok && recJson) {
-          const liveRecalls = (recJson?.results || []).map((r) => ({
-            campaignNumber: r.NHTSACampaignNumber || 'NHTSA-RECALL',
-            authority: 'US NHTSA DOT',
-            reportDate: r.ReportReceivedDate || null,
-            component: r.Component || 'Vehicle System',
-            summary: r.Summary || '',
-            consequence: r.Consequence || null,
-            remedy: r.Remedy || null,
-            parkIt: Boolean(r.parkIt),
-            parkOutSide: Boolean(r.parkOutSide),
-            overTheAirUpdate: Boolean(r.overTheAirUpdate),
-          }));
-          recalls.push(...liveRecalls);
-        }
-      })(),
-      // 2. Live NHTSA ODI Complaints Cohort + Exact VDS+Year VIN-Prefix Matching
-      (async () => {
-        const compUrl = `https://api.nhtsa.gov/complaints/complaintsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(modelYear)}`;
-        const { ok, data: compJson } = await fetchJsonWithTimeout(compUrl, {}, 2200);
-        if (ok && compJson) {
-          const allResults = compJson?.results || [];
-            let crashIncidentsCount = 0;
-            let fireIncidentsCount = 0;
-            let totalInjuriesCount = 0;
-            let totalDeathsCount = 0;
-            let exactVdsYearMatchesCount = 0;
-            const compFreq = {};
-
-            const enriched = allResults.map((c) => {
-              const compName = String(c.components || 'VEHICLE SYSTEM').split(',')[0].trim();
-              compFreq[compName] = (compFreq[compName] || 0) + 1;
-              if (c.crash) crashIncidentsCount++;
-              if (c.fire) fireIncidentsCount++;
-              totalInjuriesCount += Number(c.numberOfInjuries || 0);
-              totalDeathsCount += Number(c.numberOfDeaths || 0);
-
-              const cVin = c.vin ? String(c.vin).toUpperCase().trim() : null;
-              const isExactVdsYearMatch = Boolean(
-                cleanedVin &&
-                  cVin &&
-                  cVin.length >= 10 &&
-                  cVin.slice(0, 8) === cleanedVin.slice(0, 8) &&
-                  cVin[9] === cleanedVin[9]
-              );
-              if (isExactVdsYearMatch) exactVdsYearMatchesCount++;
-
-              return {
-                odiNumber: c.odiNumber,
-                vinPrefix: cVin,
-                isExactVdsYearMatch,
-                components: c.components || 'VEHICLE SYSTEM',
-                crash: Boolean(c.crash),
-                fire: Boolean(c.fire),
-                injuries: Number(c.numberOfInjuries || 0),
-                deaths: Number(c.numberOfDeaths || 0),
-                dateOfIncident: c.dateOfIncident ? String(c.dateOfIncident).slice(0, 10) : null,
-                summary: (c.summary || '').slice(0, 260),
-              };
-            });
-
-            enriched.sort((a, b) => {
-              if (a.isExactVdsYearMatch !== b.isExactVdsYearMatch) return a.isExactVdsYearMatch ? -1 : 1;
-              if (a.fire !== b.fire) return a.fire ? -1 : 1;
-              if (a.crash !== b.crash) return a.crash ? -1 : 1;
-              return 0;
-            });
-
-            ownerComplaints = enriched.slice(0, 8);
-            const topFailureComponents = Object.entries(compFreq)
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 4)
-              .map(([component, count]) => ({ component, count }));
-
-            complaintsSummary = {
-              totalComplaintsCount: allResults.length,
-              exactVdsYearMatchesCount,
-              crashIncidentsCount,
-              fireIncidentsCount,
-              totalInjuriesCount,
-              totalDeathsCount,
-              topFailureComponents,
-            };
-          }
-      })(),
-      // 3. Live NHTSA NCAP 5-Star Crash-Test Ratings, Rollover Probability % & Defect Investigations
-      (async () => {
-        const srListUrl = `https://api.nhtsa.gov/SafetyRatings/modelyear/${encodeURIComponent(modelYear)}/make/${encodeURIComponent(cleanMake)}/model/${encodeURIComponent(cleanModel)}`;
-        const { ok: srOk, data: srListJson } = await fetchJsonWithTimeout(srListUrl, {}, 2000);
-        if (srOk && srListJson) {
-          const results = srListJson?.Results || [];
-          const bodyHint = String(decoded?.body || decoded?.nhtsaBuildSheet?.bodyClass || '').toLowerCase();
-          const chosen =
-            results.find((v) =>
-              bodyHint.includes('cabrio') || bodyHint.includes('roadster') || bodyHint.includes('convertible')
-                ? /convertible|cabrio|roadster/i.test(v.VehicleDescription || '')
-                : /2\s*dr|coupe/i.test(v.VehicleDescription || '')
-            ) || results[0];
-          if (chosen?.VehicleId) {
-            const { ok: detOk, data: srDetailJson } = await fetchJsonWithTimeout(
-              `https://api.nhtsa.gov/SafetyRatings/VehicleId/${chosen.VehicleId}`,
-              {},
-              1800
-            );
-            if (detOk && srDetailJson) {
-              const d = srDetailJson?.Results?.[0];
-              if (d) {
-                ncapSafetyRating = {
-                  vehicleId: d.VehicleId,
-                  vehicleDescription: d.VehicleDescription || chosen.VehicleDescription,
-                  overallStars: d.OverallRating && d.OverallRating !== 'Not Rated' ? Number(d.OverallRating) : null,
-                  frontCrashStars:
-                    d.OverallFrontCrashRating && d.OverallFrontCrashRating !== 'Not Rated'
-                      ? Number(d.OverallFrontCrashRating)
-                      : null,
-                  sideCrashStars:
-                    d.OverallSideCrashRating && d.OverallSideCrashRating !== 'Not Rated'
-                      ? Number(d.OverallSideCrashRating)
-                      : null,
-                  rolloverStars:
-                    d.RolloverRating && d.RolloverRating !== 'Not Rated' ? Number(d.RolloverRating) : null,
-                  rolloverPossibilityPct: d.RolloverPossibility
-                    ? +(Number(d.RolloverPossibility) * 100).toFixed(1)
-                    : null,
-                  sidePoleStars:
-                    d.SidePoleCrashRating && d.SidePoleCrashRating !== 'Not Rated'
-                      ? Number(d.SidePoleCrashRating)
-                      : null,
-                  frontCrashPictureUrl: d.FrontCrashPicture || null,
-                  sideCrashPictureUrl: d.SideCrashPicture || null,
-                  complaintsCount: Number(d.ComplaintsCount ?? 0),
-                  recallsCount: Number(d.RecallsCount ?? 0),
-                  investigationsCount: Number(d.InvestigationCount ?? 0),
-                };
-              }
-            }
-          }
-        }
-      })(),
-      // 4. Live US EPA FuelEconomy.gov Laboratory Tailpipe CO2 (g/km), L/100km & Annual Fuel Cost
-      (async () => {
-        const menuUrl = `https://www.fueleconomy.gov/ws/rest/vehicle/menu/options?year=${encodeURIComponent(modelYear)}&make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}`;
-        const { ok: mOk, data: menuJson } = await fetchJsonWithTimeout(menuUrl, { headers: { Accept: 'application/json' } }, 2400);
-        if (mOk && menuJson) {
-          const rawItems = menuJson?.menuItem
-            ? Array.isArray(menuJson.menuItem)
-              ? menuJson.menuItem
-              : [menuJson.menuItem]
-            : [];
-          if (rawItems.length > 0) {
-            const targetCyl = decoded?.nhtsaBuildSheet?.cylinders || (decoded?.cc >= 4500 ? 8 : decoded?.cc >= 2800 ? 6 : 4);
-            const targetTrans = String(decoded?.nhtsaBuildSheet?.transmissionStyle || '').toLowerCase();
-            const matchedItem =
-              rawItems.find((item) => {
-                const txt = String(item.text || '').toLowerCase();
-                const cylOk = targetCyl ? txt.includes(`${targetCyl} cyl`) : true;
-                const transOk = targetTrans.includes('manual')
-                  ? txt.includes('man')
-                  : targetTrans.includes('auto')
-                    ? txt.includes('auto')
-                    : true;
-                return cylOk && transOk;
-              }) ||
-              rawItems.find((item) => String(item.text || '').toLowerCase().includes(`${targetCyl} cyl`)) ||
-              rawItems[0];
-
-            if (matchedItem?.value) {
-              const { ok: vOk, data: v } = await fetchJsonWithTimeout(
-                `https://www.fueleconomy.gov/ws/rest/vehicle/${matchedItem.value}`,
-                { headers: { Accept: 'application/json' } },
-                2000
-              );
-              if (vOk && v) {
-                const co2Gpm = Number(v.co2TailpipeGpm || v.co2 || 0);
-                const co2Gkm = co2Gpm > 0 ? Math.round(co2Gpm / 1.609344) : null;
-                const combMpg = Number(v.comb08 || 0);
-                const lPer100Km = combMpg > 0 ? +(235.214583 / combMpg).toFixed(1) : null;
-                epaTelemetry = {
-                  epaVehicleId: Number(v.id || matchedItem.value),
-                  optionDescription: matchedItem.text || null,
-                  co2Gkm,
-                  co2Gpm: co2Gpm > 0 ? Math.round(co2Gpm) : null,
-                  combMpg: combMpg || null,
-                  cityMpg: Number(v.city08 || 0) || null,
-                  highwayMpg: Number(v.highway08 || 0) || null,
-                  lPer100Km,
-                  cylinders: Number(v.cylinders || 0) || null,
-                  displacementL: Number(v.displ || 0) || null,
-                  drive: v.drive || null,
-                  transmissionDesc: v.trany || null,
-                  fuelType: v.fuelType1 || v.fuelType || null,
-                  annualFuelCostUsd: Number(v.fuelCost08 || 0) || null,
-                  guzzlerTax: Boolean(v.guzzler && String(v.guzzler).trim() !== ''),
-                };
-              }
-            }
-          }
-        }
-      })()
-    );
-    }
-  }
-
-  // Hard 4.6s overall deadline across all parallel worldwide government APIs so Dossier NEVER hangs!
-  if (parallelTasks.length > 0) {
-    let deadlineTimer = null;
-    await Promise.race([
-      Promise.allSettled(parallelTasks),
-      new Promise((resolve) => {
-        deadlineTimer = setTimeout(resolve, 4600);
-      }),
-    ]);
-    if (deadlineTimer) clearTimeout(deadlineTimer);
   }
 
   // Deduplicate recalls across RDW / EU Safety Gate / RappelConso / NHTSA / KBA
