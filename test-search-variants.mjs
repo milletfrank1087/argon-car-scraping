@@ -910,8 +910,12 @@ test('matchesUserFilters strictly enforces minYear, maxPrice, maxKm and blocks o
   assert.equal(matchesUserFilters({ title: 'Corvette C8', year: 2022, priceEur: 110000, mileageKm: 5000 }, 'corvette', { maxPrice: '100000' }), false);
   assert.equal(matchesUserFilters({ title: 'Corvette C8', year: 2022, priceEur: 95000, mileageKm: null }, 'corvette', { maxKm: '30000' }), false);
   assert.equal(matchesUserFilters({ title: 'Corvette C8', year: 2022, priceEur: 95000, mileageKm: 12000 }, 'corvette', { minYear: '2021', maxPrice: '100000', maxKm: '30000' }), true);
-  // Rejects Czech wheel sets under €6,000
+  // Rejects Czech wheel sets under €6,000, Slovak/Czech rentals ("na prenájom"), and installment down payments ("NA SPLÁTKY")
   assert.equal(isRelevantVehicleListing({ title: 'Corvette C8 komplet kola 245/35ZR19 305/30ZR20 originál', priceEur: 2654 }, 'corvette'), false);
+  assert.equal(isRelevantVehicleListing({ title: 'Chevrolet Corvette C8 - 6.2 V8 Stingray na prenájom', priceEur: 4960 }, 'corvette'), false);
+  assert.equal(isRelevantVehicleListing({ title: 'CORVETTE C8 2021 354 kw NA SPLÁTKY', priceEur: 18330 }, 'corvette'), false);
+  // Rejects seller year typo (2025) when verified VIN 10th char proves factory MY2015 (F)
+  assert.equal(matchesUserFilters({ title: 'CHEVROLET CORVETTE STINGRAY', year: 2025, vin: '1G1Y92D75F5105214', priceEur: 61990 }, 'corvette', { minYear: '2021' }), false);
   // Central enforcement inside computeAggregatePayload drops leaked <minYear listings
   const agg = computeAggregatePayload(
     'corvette',

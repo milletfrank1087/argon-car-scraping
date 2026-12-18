@@ -770,6 +770,31 @@ export async function lookupDutchRdwByKenteken(rawPlate, { fastSearch = false } 
       .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
       .slice(0, 16);
 
+    // Translate Dutch RDW recall & APK defect descriptions into crisp English when building a full Dossier
+    if (!fastSearch && (recallDetails.length > 0 || apkDefects.length > 0)) {
+      try {
+        const nlBatch = [];
+        for (const rc of recallDetails) {
+          nlBatch.push(rc.defectDescription || '', rc.consequence || '', rc.riskCategory || '');
+        }
+        for (const df of apkDefects) {
+          nlBatch.push(df.description && !df.description.startsWith('Defect code ') ? df.description : '');
+        }
+        const enBatch = await translateOfficialTextsToEnglish(nlBatch, 'nl');
+        let ptr = 0;
+        for (const rc of recallDetails) {
+          if (enBatch[ptr]) rc.defectDescription = enBatch[ptr];
+          if (enBatch[ptr + 1]) rc.consequence = enBatch[ptr + 1];
+          if (enBatch[ptr + 2]) rc.riskCategory = enBatch[ptr + 2];
+          ptr += 3;
+        }
+        for (const df of apkDefects) {
+          if (enBatch[ptr]) df.description = enBatch[ptr];
+          ptr += 1;
+        }
+      } catch {}
+    }
+
     const odoCodeMap = {
       '01': 'Registered outside NL (imported vehicle)',
       '02': 'Odometer replaced / repaired',
@@ -4536,7 +4561,7 @@ export async function runDeepVehicleResearch({
     },
     {
       id: 'eu_national_registries_live',
-      index: 13,
+      index: 10,
       name: 'Live National Motor Registries (GR OpenCar · NL RDW · DK DMR · SI Avtolog · SE Reg · BE Car-Pass)',
       category: 'Official Govt & OEM',
       status:
@@ -4564,7 +4589,7 @@ export async function runDeepVehicleResearch({
     },
     {
       id: 'multilingual_nlp_forensics',
-      index: 10,
+      index: 11,
       name: '11-Language Seller Disclosure, Service & Inspection NLP',
       category: 'AI & Market Forensics',
       status:
@@ -4588,7 +4613,7 @@ export async function runDeepVehicleResearch({
     },
     {
       id: 'openrouter_llm_semantic',
-      index: 11,
+      index: 12,
       name: 'OpenRouter LLM Semantic & Contract Risk Analyst',
       category: 'AI & Market Forensics',
       status:
@@ -4603,7 +4628,7 @@ export async function runDeepVehicleResearch({
     },
     {
       id: 'cross_portal_customs_audit',
-      index: 12,
+      index: 13,
       name: 'Pan-EU Portal Cohort, Odometer Cadence & Greek Customs (ΑΑΔΕ Α.1043/2025)',
       category: 'AI & Market Forensics',
       status: mileageSpreadKm > 1500 || suspiciouslyLowPrice ? 'ALERT' : 'VERIFIED',
@@ -4617,7 +4642,7 @@ export async function runDeepVehicleResearch({
     },
     {
       id: 'contradiction_and_chronology_audit',
-      index: 13,
+      index: 14,
       name: 'Seller Claim vs. Salvage Archive Contradiction & Two-Phase Chronology',
       category: 'Deep Provenance & Lifecycle',
       status: contradictionAudit.hasContradictions || chronologyAudit.rollbackDetected ? 'ALERT' : 'VERIFIED',
@@ -4632,7 +4657,7 @@ export async function runDeepVehicleResearch({
     },
     {
       id: 'portal_ad_lifecycle_eurotax',
-      index: 14,
+      index: 15,
       name: 'Portal Ad Lifecycle, Relisting, Eurotax Catalog & Trade-In Audit',
       category: 'Deep Provenance & Lifecycle',
       status: adLife.tradeInMarkupNote || adLife.relisted ? 'INFO' : 'VERIFIED',
@@ -4651,7 +4676,7 @@ export async function runDeepVehicleResearch({
     },
     {
       id: 'seller_tenure_and_plate_triplet',
-      index: 15,
+      index: 16,
       name: 'Seller Account Tenure, Geo-Pinpoint & National Plate Registry Triplet',
       category: 'Deep Provenance & Lifecycle',
       status: plateForensics.cepikTripletReady ? 'VERIFIED' : 'INFO',
@@ -5392,11 +5417,132 @@ export function prewarmGermanKbaRecalls() {
   getGermanKbaRecallRecords().catch(() => {});
 }
 
+// Static official government recall/defect boilerplate translation store (bounded, never caches vehicles/VINs)
+const officialTextTranslationMap = new Map();
+const officialTextTranslationInFlight = new Map();
+
+/**
+ * Batch-translates official non-English government safety recall / APK defect strings (DE KBA, NL RDW)
+ * into clean automotive English. Uses OpenRouter (`google/gemini-2.5-flash-lite`) in one single batched
+ * JSON call (~450ms) when configured, falling back to official MyMemory REST API (zero key needed).
+ */
+export async function translateOfficialTextsToEnglish(texts = [], sourceLang = 'de') {
+  const list = Array.isArray(texts) ? texts : [];
+  if (list.length === 0) return [];
+  const lang = String(sourceLang || 'de').toLowerCase().slice(0, 2);
+  const langName = lang === 'nl' ? 'Dutch' : lang === 'fr' ? 'French' : lang === 'it' ? 'Italian' : lang === 'da' ? 'Danish' : lang === 'sl' ? 'Slovenian' : 'German';
+
+  // Identify unique non-empty strings not already translated
+  const missing = [];
+  const missingSet = new Set();
+  for (const raw of list) {
+    const s = String(raw || '').trim();
+    if (!s || s.length < 3) continue;
+    const key = `${lang}:${s}`;
+    if (!officialTextTranslationMap.has(key) && !missingSet.has(s)) {
+      missingSet.add(s);
+      missing.push(s);
+    }
+  }
+
+  if (missing.length > 0) {
+    const batchKey = `${lang}:${missing.join('\u0001')}`;
+    let batchP = officialTextTranslationInFlight.get(batchKey);
+    if (!batchP) {
+      batchP = (async () => {
+        const translatedByOrig = new Map();
+        const apiKey = (process.env.OPENROUTER_API_KEY || DEFAULT_OPENROUTER_API_KEY || '').trim();
+
+        // 1. Primary: Single batched OpenRouter LLM call (~450ms for 10-20 strings, crisp automotive English)
+        if (apiKey && !REVOKED_OPENROUTER_KEYS.has(apiKey.replace(/^sk-or-v1-/, ''))) {
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 3600);
+            const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                model: 'google/gemini-2.5-flash-lite',
+                temperature: 0,
+                max_tokens: 1800,
+                messages: [
+                  {
+                    role: 'system',
+                    content: `Translate each ${langName} automotive safety recall or vehicle inspection text in the JSON array into concise, natural English. Preserve technical codes (OTA, BCM, UN-ECE, VIN, etc.) and strip redundant prefixes like "Maßnahme:". Return ONLY a valid JSON array of English strings in the exact same order and length.`,
+                  },
+                  { role: 'user', content: JSON.stringify(missing) },
+                ],
+              }),
+              signal: ctrl.signal,
+            });
+            clearTimeout(timer);
+            if (res.ok) {
+              const j = await res.json().catch(() => null);
+              let content = String(j?.choices?.[0]?.message?.content || '').trim();
+              content = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+              const arr = JSON.parse(content);
+              if (Array.isArray(arr) && arr.length === missing.length) {
+                for (let i = 0; i < missing.length; i++) {
+                  const en = String(arr[i] || '').trim();
+                  if (en) translatedByOrig.set(missing[i], en);
+                }
+              }
+            }
+          } catch {}
+        }
+
+        // 2. Secondary: Official MyMemory REST API (free, zero API key needed) for any strings still untranslated
+        const stillMissing = missing.filter((s) => !translatedByOrig.has(s));
+        if (stillMissing.length > 0) {
+          await Promise.all(
+            stillMissing.slice(0, 14).map(async (orig) => {
+              try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 2800);
+                const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(orig.slice(0, 480))}&langpair=${lang}|en`;
+                const r = await fetch(url, { signal: ctrl.signal });
+                clearTimeout(timer);
+                if (!r.ok) return;
+                const j = await r.json().catch(() => null);
+                const tr = String(j?.responseData?.translatedText || '').trim();
+                if (tr && !/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(tr) && tr.toLowerCase() !== orig.toLowerCase()) {
+                  translatedByOrig.set(orig, tr);
+                }
+              } catch {}
+            })
+          );
+        }
+
+        for (const [orig, en] of translatedByOrig.entries()) {
+          if (officialTextTranslationMap.size > 4000) {
+            const firstKey = officialTextTranslationMap.keys().next().value;
+            officialTextTranslationMap.delete(firstKey);
+          }
+          officialTextTranslationMap.set(`${lang}:${orig}`, en);
+        }
+      })().finally(() => {
+        officialTextTranslationInFlight.delete(batchKey);
+      });
+      officialTextTranslationInFlight.set(batchKey, batchP);
+    }
+    await batchP;
+  }
+
+  return list.map((raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return raw;
+    return officialTextTranslationMap.get(`${lang}:${s}`) || raw;
+  });
+}
+
 /**
  * Matches German Federal Motor Transport Authority (Kraftfahrt-Bundesamt — KBA) OpenData recalls
  * from `kba-online.de` (8,000+ official OEM safety recalls under Datenlizenz Deutschland, zero Altcha/CAPTCHA).
  */
-export async function lookupGermanKbaRecalls({ make = '', model = '', modelYear = null, maxWaitMs = 1800 } = {}) {
+export async function lookupGermanKbaRecalls({ make = '', model = '', modelYear = null, maxWaitMs = 1800, translate = true } = {}) {
   const normMake = normalizeMakeAlias(make);
   const rawModel = String(model || '').trim();
   const modelToken = rawModel.split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
@@ -5461,7 +5607,25 @@ export async function lookupGermanKbaRecalls({ make = '', model = '', modelYear 
       ),
     });
   }
-  return hits.sort((a, b) => String(b.reportDate || '').localeCompare(String(a.reportDate || ''))).slice(0, 12);
+  const topHits = hits.sort((a, b) => String(b.reportDate || '').localeCompare(String(a.reportDate || ''))).slice(0, 12);
+  if (translate && topHits.length > 0) {
+    try {
+      const toTranslate = [];
+      for (const h of topHits) {
+        toTranslate.push(h.summary || '', h.consequence || '', h.remedy || '');
+      }
+      const en = await translateOfficialTextsToEnglish(toTranslate, 'de');
+      for (let i = 0; i < topHits.length; i++) {
+        const sEn = en[i * 3];
+        const cEn = en[i * 3 + 1];
+        const rEn = en[i * 3 + 2];
+        if (sEn) topHits[i].summary = sEn;
+        if (cEn) topHits[i].consequence = cEn;
+        if (rEn) topHits[i].remedy = rEn;
+      }
+    } catch {}
+  }
+  return topHits;
 }
 
 /**

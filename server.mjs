@@ -882,9 +882,9 @@ export function isRelevantVehicleListing(item, query) {
   const haystackCompact = haystack.replace(/[\s./_-]+/g, '');
   const titleNorm = normalizeAscii(`${item.title || ''} ${item.variant || ''}`);
 
-  // Reject dealer "Wanted / WTB", bare engines/spare parts, accessories, and monthly lease installment ads
+  // Reject dealer "Wanted / WTB", bare engines/spare parts, accessories, car rentals, and monthly lease/installment down-payment ads
   if (
-    /\b(uw\s+[\w\s-]{1,20}\s+verkopen\?|wij\s+kopen|auto\s+inkoop|inkoop\s+van|gezocht\s*:|wir\s+kaufen\s+ihren|skup\s+aut|vykup\s+(?:aut|vozidel|moto)|koupim\s+|kupim\s+|shanim\s+|szukam\s+|ersatzteil\w*|nur\s+teile|ricambi|na\s+nahradni\s+dily|na\s+dily|prodam\s+dily|dily\s+z\s+vozu|rozprodam|na\s+czesci|rozpredam|nahradne\s+diely|diely\s+na|motor\s+benzinovy|motor\s+naftovy|motor\s+s\s+prevodovkou|nastrojeny\s+motor|kompletni\s+motor|prodam\s+motor|holomotor|blok\s+motoru|hlava\s+valcu|prevodovka|turbodmychadlo|vstrikovac\w*|alternator\w*|ridici\s+jednotka|dpf\s+filtr|silnik\s+benzynowy|skrzynia\s+biegow|motor\s+po\s+g\.?o\.?|motor\s+engine|engine\s+complete|complete\s+engine|bare\s+engine|short\s+block|ersatzmotor|austauschmotor|gebrauchtmotor|motor\s+komplett|getriebe\s+komplett|spare\s+parts?|for\s+parts|onderdelen|leasingubernahme|monatliche\s+rate|rate\s+ab)\b/i.test(
+    /\b(uw\s+[\w\s-]{1,20}\s+verkopen\?|wij\s+kopen|auto\s+inkoop|inkoop\s+van|gezocht\s*:|wir\s+kaufen\s+ihren|skup\s+aut|vykup\s+(?:aut|vozidel|moto)|koupim\s+|kupim\s+|shanim\s+|szukam\s+|ersatzteil\w*|nur\s+teile|ricambi|na\s+nahradni\s+dily|na\s+dily|prodam\s+dily|dily\s+z\s+vozu|rozprodam|na\s+czesci|rozpredam|nahradne\s+diely|diely\s+na|motor\s+benzinovy|motor\s+naftovy|motor\s+s\s+prevodovkou|nastrojeny\s+motor|kompletni\s+motor|prodam\s+motor|holomotor|blok\s+motoru|hlava\s+valcu|prevodovka|turbodmychadlo|vstrikovac\w*|alternator\w*|ridici\s+jednotka|dpf\s+filtr|silnik\s+benzynowy|skrzynia\s+biegow|motor\s+po\s+g\.?o\.?|motor\s+engine|engine\s+complete|complete\s+engine|bare\s+engine|short\s+block|ersatzmotor|austauschmotor|gebrauchtmotor|motor\s+komplett|getriebe\s+komplett|spare\s+parts?|for\s+parts|onderdelen|leasingubernahme|monatliche\s+rate|rate\s+ab|na\s+prenajom|k\s+pronajmu|pronajem\s+vozu|na\s+splatky|prevzeti\s+leasingu|postoupeni\s+leasingu|odstupne|akontace|na\s+raty|wynajem\s+dlugoterminowy|vermietung|zu\s+vermieten)\b/i.test(
       titleNorm
     )
   ) {
@@ -3526,7 +3526,11 @@ async function searchAutoUnclePortal({
         if (milM) mileageKm = parseDigits(milM[1]) * 10;
       }
       if (!mileageKm) {
-        const kmM = t.match(/(\d{1,3}(?:[\s.]\d{3})*)\s*km\b/i);
+        // In Polish ("482 KM (354 kW)"), uppercase KM means horsepower (Konie Mechaniczne), NOT kilometers!
+        const kmRe = countryCode === 'PL'
+          ? /(\d{1,3}(?:[\s.]\d{3})*)\s*km\b(?!\s*\(\d+\s*kW\))/
+          : /(\d{1,3}(?:[\s.]\d{3})*)\s*km\b(?!\s*\(\d+\s*kW\))/i;
+        const kmM = t.match(kmRe);
         if (kmM) mileageKm = parseDigits(kmM[1]);
       }
 
@@ -9667,10 +9671,24 @@ export function matchesUserFilters(item, query, { minYear = '', maxPrice = '', m
       if (hasTooOldGen && !hasEligibleGen) return false;
     }
 
+    // Cross-check factory VIN 10th-char model year when available (catches e.g. 2015 C7 listed with seller typo year 2025!)
+    let vinFactoryYear =
+      typeof item.decodedVin?.modelYear === 'number' && item.decodedVin.modelYear >= 1980 ? item.decodedVin.modelYear : 0;
+    if (!vinFactoryYear && typeof item.vin === 'string' && /^[1-5][A-HJ-NPR-Z0-9]{16}$/i.test(item.vin.trim())) {
+      const v = item.vin.trim().toUpperCase();
+      const codes = 'ABCDEFGHJKLMNPRSTVWXY123456789';
+      const idx = codes.indexOf(v[9]);
+      if (idx >= 0) {
+        const isPost2010 = /[A-Z]/.test(v[6]);
+        vinFactoryYear = (isPost2010 ? 2010 : 1980) + idx;
+      }
+    }
+    if (vinFactoryYear >= 1980 && vinFactoryYear < minY - 1) return false;
+
     let effYear =
       (typeof item.year === 'number' && item.year >= 1950 ? item.year : 0) ||
       parseYear(item.registration) ||
-      (typeof item.decodedVin?.modelYear === 'number' ? item.decodedVin.modelYear : 0) ||
+      vinFactoryYear ||
       parseYear(item.title) ||
       parseYear(item.variant) ||
       0;
