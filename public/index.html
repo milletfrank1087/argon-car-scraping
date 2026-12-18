@@ -4356,12 +4356,32 @@
         loadMoreWrap?.classList.remove('visible');
         return;
       }
-      let allListings = [...(currentData.listings || [])];
+      const rawListings = [...(currentData.listings || [])];
       listingsByKey.clear();
-      for (const it of allListings) listingsByKey.set(listingKey(it), it);
+      for (const it of rawListings) listingsByKey.set(listingKey(it), it);
       for (const [k, it] of Object.entries(savedShortlistMap)) {
         if (!listingsByKey.has(k)) listingsByKey.set(k, it);
       }
+
+      // Strictly enforce Min Year / Max Price / Max Km client-side as well so editing filters
+      // updates visible cards instantly AND zero out-of-range / unknown-year cards ever appear.
+      const uiMinYearRaw = minYearInput.value.trim();
+      const uiMinYear = /^\d{4}$/.test(uiMinYearRaw) && Number(uiMinYearRaw) >= 1950 ? Number(uiMinYearRaw) : 0;
+      const uiMaxPrice = Number(maxPriceInput.value.trim()) >= 100 ? Number(maxPriceInput.value.trim()) : 0;
+      const uiMaxKm = Number(maxKmInput.value.trim()) >= 1 ? Number(maxKmInput.value.trim()) : 0;
+      let allListings = rawListings.filter((x) => {
+        if (uiMinYear > 0) {
+          const yr = typeof x.year === 'number' && x.year >= 1950 ? x.year : 0;
+          if (!yr || yr < uiMinYear) return false;
+        }
+        if (uiMaxPrice > 0) {
+          if (typeof x.priceEur !== 'number' || x.priceEur <= 0 || x.priceEur > uiMaxPrice) return false;
+        }
+        if (uiMaxKm > 0) {
+          if (typeof x.mileageKm !== 'number' || x.mileageKm < 0 || x.mileageKm > uiMaxKm) return false;
+        }
+        return true;
+      });
 
       const vinVerifiedCount = allListings.filter(x => x.vin || x.licensePlate || x.carPassVerified).length;
       const alertsCount = allListings.filter((x) => {
@@ -7168,7 +7188,24 @@
     });
 
     for (const el of [sourceSelect, minYearInput, maxPriceInput, maxKmInput, document.getElementById('buyerTaxModeSelect')]) {
-      el?.addEventListener('change', updateFilterCountBadge);
+      el?.addEventListener('change', () => {
+        updateFilterCountBadge();
+        if (el === sourceSelect) {
+          activeMarketFilter = sourceSelect.value || 'all';
+        }
+        if (currentData?.listings?.length) {
+          renderMarketPills();
+          renderListings();
+        }
+      });
+    }
+    for (const numEl of [minYearInput, maxPriceInput, maxKmInput]) {
+      numEl?.addEventListener('input', () => {
+        updateFilterCountBadge();
+        if (currentData?.listings?.length) {
+          renderListings();
+        }
+      });
     }
 
     document.getElementById('stopSearchBtn')?.addEventListener('click', () => stopActiveSearch());

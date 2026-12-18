@@ -128,16 +128,25 @@ const MODEL_GENERATION_RULES = {
     c7: { minYear: 2014, maxYear: 2019, conflicts: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c8'] },
     c6: { minYear: 2005, maxYear: 2013, conflicts: ['c1', 'c2', 'c3', 'c4', 'c5', 'c7', 'c8'] },
     c5: { minYear: 1997, maxYear: 2004, conflicts: ['c1', 'c2', 'c3', 'c4', 'c6', 'c7', 'c8'] },
+    c4: { minYear: 1984, maxYear: 1996, conflicts: ['c1', 'c2', 'c3', 'c5', 'c6', 'c7', 'c8'] },
+    c3: { minYear: 1968, maxYear: 1982, conflicts: ['c1', 'c2', 'c4', 'c5', 'c6', 'c7', 'c8'] },
+    c2: { minYear: 1963, maxYear: 1967, conflicts: ['c1', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8'] },
+    c1: { minYear: 1953, maxYear: 1962, conflicts: ['c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8'] },
   },
   911: {
     992: { minYear: 2019, maxYear: 2030, conflicts: ['964', '993', '996', '997', '991'] },
     991: { minYear: 2012, maxYear: 2020, conflicts: ['964', '993', '996', '997', '992'] },
     997: { minYear: 2005, maxYear: 2013, conflicts: ['964', '993', '996', '991', '992'] },
     996: { minYear: 1998, maxYear: 2005, conflicts: ['964', '993', '997', '991', '992'] },
+    993: { minYear: 1994, maxYear: 1998, conflicts: ['964', '996', '997', '991', '992'] },
+    964: { minYear: 1989, maxYear: 1994, conflicts: ['993', '996', '997', '991', '992'] },
   },
   golf: {
     mk8: { minYear: 2020, maxYear: 2030, conflicts: ['mk4', 'mk5', 'mk6', 'mk7', 'vii', 'vi'] },
     mk7: { minYear: 2013, maxYear: 2020, conflicts: ['mk4', 'mk5', 'mk6', 'mk8', 'viii'] },
+    mk6: { minYear: 2008, maxYear: 2013, conflicts: ['mk4', 'mk5', 'mk7', 'mk8', 'viii'] },
+    mk5: { minYear: 2003, maxYear: 2009, conflicts: ['mk4', 'mk6', 'mk7', 'mk8', 'viii'] },
+    mk4: { minYear: 1997, maxYear: 2004, conflicts: ['mk5', 'mk6', 'mk7', 'mk8', 'viii'] },
     '8': { minYear: 2020, maxYear: 2030, conflicts: ['mk5', 'mk6', 'mk7', 'vii', 'vi'] },
     '7': { minYear: 2013, maxYear: 2020, conflicts: ['mk5', 'mk6', 'mk8', 'viii'] },
   },
@@ -145,7 +154,10 @@ const MODEL_GENERATION_RULES = {
     g80: { minYear: 2021, maxYear: 2030, conflicts: ['e30', 'e36', 'e46', 'e90', 'e92', 'f80'] },
     f80: { minYear: 2014, maxYear: 2019, conflicts: ['e30', 'e36', 'e46', 'e90', 'e92', 'g80'] },
     e92: { minYear: 2007, maxYear: 2013, conflicts: ['e30', 'e36', 'e46', 'f80', 'g80'] },
+    e90: { minYear: 2007, maxYear: 2013, conflicts: ['e30', 'e36', 'e46', 'f80', 'g80'] },
     e46: { minYear: 2000, maxYear: 2006, conflicts: ['e30', 'e36', 'e90', 'e92', 'f80', 'g80'] },
+    e36: { minYear: 1992, maxYear: 1999, conflicts: ['e30', 'e46', 'e90', 'e92', 'f80', 'g80'] },
+    e30: { minYear: 1986, maxYear: 1991, conflicts: ['e36', 'e46', 'e90', 'e92', 'f80', 'g80'] },
   },
   m4: {
     g82: { minYear: 2021, maxYear: 2030, conflicts: ['f82', 'f83'] },
@@ -433,12 +445,13 @@ function normalizeAscii(str) {
 }
 
 /**
- * Extracts 4-digit year (1950..currentYear+1) from registration strings like "09/2018", "EZ 06/2024", "2019"
+ * Extracts 4-digit year (1950..currentYear+1) from registration/title strings like "09/2018", "EZ 06/2024", "MY2026", "2019"
  */
 function parseYear(str, fallback = null) {
   if (!str) return fallback;
   const maxYear = new Date().getFullYear() + 1;
-  const m = String(str).match(/\b(19[5-9]\d|20[0-2]\d)\b/);
+  const s = String(str);
+  const m = s.match(/(?:\b(?:MY|MJ|EZ|BJ)\s*[-/:]?\s*|\b)(19[5-9]\d|20[0-2]\d)\b/i);
   if (!m) return fallback;
   const y = Number(m[1]);
   return y >= 1950 && y <= maxYear ? y : fallback;
@@ -877,7 +890,15 @@ export function isRelevantVehicleListing(item, query) {
   ) {
     return false;
   }
-  // Reject motorcycle/car accessories (exhausts, panniers, seats, wheels, bumpers) when priced like parts (< €3,000)
+  // Reject motorcycle/car accessories (exhausts, panniers, seats, wheels, bumpers) when priced like parts
+  if (
+    item.priceEur < 6000 &&
+    /\b(komplet\s+kola|alu\s+kola|zimni\s+kola|letni\s+kola|sada\s+kol|komplettradsatz|komplettrader|felgensatz|wheel\s+set|set\s+of\s+(?:4\s+)?(?:wheels|rims|tires)|cerchi\s+in\s+lega|jantes\s+alu)\b/i.test(
+      titleNorm
+    )
+  ) {
+    return false;
+  }
   if (
     item.priceEur < 3000 &&
     /\b(uitlaat|kofferset|zadel|velgen|felgen|winterreifen|sommerreifen|radsatz|scheinwerfer|stossstange|bumper|naraznik|kapota|disky|pneumatik\w*|kolesa|padaci\s+ram|kufor|akrapovic\s+slip|slip[\s-]?on|pannier|topcase|koffer|zubehor|accessoires|windschild|windscreen|fairing|verkleidung)\b/i.test(
@@ -8943,8 +8964,8 @@ export async function searchMyCarLu(query, { minYear = '', maxPrice = '', maxKm 
   }
   let listings = [...byId.values()]
     .map((e) => {
-      const linkM = html.match(new RegExp(`(\\/fr\\/[a-z0-9-]+_id${e.id})`, 'i'));
-      const pos = linkM ? html.indexOf(linkM[1]) : -1;
+      const linkM = html.match(new RegExp(`href="(\\/fr\\/[a-z0-9-]+_id${e.id})"`, 'i')) || html.match(new RegExp(`(\\/fr\\/[a-z0-9-]+_id${e.id})`, 'i'));
+      const pos = linkM ? html.indexOf(linkM[0]) : -1;
       const slice = pos > 0 ? html.slice(pos, Math.min(html.length, pos + 2400)) : '';
       const txt = slice.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       const imgM = slice.match(/(https:\/\/static\.mycar\.lu\/ad\/[^"'\s)]+\.(?:jpg|jpeg|webp))/i);
@@ -9607,8 +9628,99 @@ export function getActivePortalCatalog() {
   return merged;
 }
 
+/**
+ * Strict central user-filter enforcement (minYear, maxPrice, maxKm) applied uniformly
+ * across ALL 78 portals (Stage 1, post-Stage-2 detail enrichment, AND aggregation).
+ * - Never lets unknown-year (`year: null`) used/oldtimer cars sneak past `minYear`
+ *   (only verified brand-new unregistered stock with <=500 km / MY202x passes).
+ * - Rejects classic/older generations (e.g. Corvette C1–C7 on `minYear >= 2020`, oldtimers)
+ *   even if a seller entered a recent import/re-registration year.
+ */
+export function matchesUserFilters(item, query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
+  if (!item) return false;
+  const minY = Number(minYear) || 0;
+  const maxP = Number(maxPrice) || 0;
+  const maxK = Number(maxKm) || 0;
+  if (!minY && !maxP && !maxK) return true;
+
+  if (minY > 0) {
+    const titleNorm = normalizeAscii(`${item.title || ''} ${item.variant || ''}`);
+    if (minY >= 2005 && /\boldtimer\b/i.test(titleNorm)) return false;
+
+    // Cross-check known generation boundaries for this model (prevents e.g. Corvette C3/C4/C7 with seller typo year 2022/2023)
+    const parsed = parseMakeModelQuery(query || '');
+    const modelGenMap =
+      MODEL_GENERATION_RULES[parsed.baseModelSlug] ||
+      MODEL_GENERATION_RULES[parsed.modelTokens?.[0]] ||
+      null;
+    if (modelGenMap) {
+      let hasTooOldGen = false;
+      let hasEligibleGen = false;
+      for (const [gTok, gRule] of Object.entries(modelGenMap)) {
+        if (gTok.length < 2) continue; // skip single-digit tokens like '7'/'8' to avoid matching '8-speed'
+        const re = new RegExp(`(?<![a-z0-9])${gTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i');
+        if (re.test(titleNorm)) {
+          if (gRule.maxYear < minY) hasTooOldGen = true;
+          else hasEligibleGen = true;
+        }
+      }
+      if (hasTooOldGen && !hasEligibleGen) return false;
+    }
+
+    let effYear =
+      (typeof item.year === 'number' && item.year >= 1950 ? item.year : 0) ||
+      parseYear(item.registration) ||
+      (typeof item.decodedVin?.modelYear === 'number' ? item.decodedVin.modelYear : 0) ||
+      parseYear(item.title) ||
+      parseYear(item.variant) ||
+      0;
+
+    if (!effYear) {
+      const regStr = String(item.registration || '').trim();
+      const km = typeof item.mileageKm === 'number' ? item.mileageKm : null;
+      const isBrandNewUnregistered =
+        km !== null &&
+        km <= 500 &&
+        (/^-\s*\(first registration\)/i.test(regStr) ||
+          /\b(?:neuwagen|brand\s*new|nuova|km\s*0|tageszulassung|nov[ey]\s+v[uo]z)\b/i.test(titleNorm) ||
+          (km <= 100 && typeof item.priceEur === 'number' && item.priceEur >= 20000));
+      if (isBrandNewUnregistered) {
+        effYear = new Date().getFullYear();
+      }
+    }
+
+    if (!effYear || effYear < minY) return false;
+    if (!item.year) item.year = effYear;
+  }
+
+  if (maxP > 0) {
+    if (typeof item.priceEur !== 'number' || item.priceEur <= 0 || item.priceEur > maxP) return false;
+  }
+
+  if (maxK > 0) {
+    if (typeof item.mileageKm !== 'number' || item.mileageKm < 0 || item.mileageKm > maxK) return false;
+  }
+
+  return true;
+}
+
+function applyCentralFiltersToPortalResult(r, query, filters) {
+  if (!r || !Array.isArray(r.listings)) return r;
+  const hasFilter = Boolean(Number(filters?.minYear) || Number(filters?.maxPrice) || Number(filters?.maxKm));
+  if (!hasFilter) return r;
+  const filtered = r.listings.filter((x) => matchesUserFilters(x, query, filters));
+  if (filtered.length === r.listings.length) return r;
+  return {
+    ...r,
+    count: filtered.length,
+    top3: filtered.slice(0, 3),
+    listings: filtered,
+  };
+}
+
 export function getActiveMarketplaceTasks(query, options = {}) {
   const source = (options.source || 'all').toLowerCase();
+  const userFilters = { minYear: options.minYear || '', maxPrice: options.maxPrice || '', maxKm: options.maxKm || '' };
   const entries = [];
 
   const PORTAL_HARD_TIMEOUT_MS = 18000;
@@ -9619,8 +9731,9 @@ export function getActiveMarketplaceTasks(query, options = {}) {
         run: (extraOpts = {}) => {
           let lastStage1 = null;
           const wrappedStage1 = (s1) => {
-            lastStage1 = s1;
-            if (typeof extraOpts.onStage1 === 'function') extraOpts.onStage1(s1);
+            const cleanS1 = applyCentralFiltersToPortalResult(s1, query, userFilters);
+            lastStage1 = cleanS1;
+            if (typeof extraOpts.onStage1 === 'function') extraOpts.onStage1(cleanS1);
           };
           let timerId = null;
           const timeoutP = new Promise((resolve) => {
@@ -9651,8 +9764,9 @@ export function getActiveMarketplaceTasks(query, options = {}) {
               };
             }),
             timeoutP,
-          ]).then((r) => {
+          ]).then((rawRes) => {
             if (timerId) clearTimeout(timerId);
+            const r = applyCentralFiltersToPortalResult(rawRes, query, userFilters);
             try {
               logPortalVinHealth(r, marketName);
             } catch {}
@@ -9906,10 +10020,12 @@ export function deduplicateListings(listings) {
   return { deduped: survivors, removedCount };
 }
 
-export function computeAggregatePayload(query, results, t0) {
+export function computeAggregatePayload(query, results, t0, filters = {}) {
   const combinedRawAll = results.flatMap((r) => r.listings || []);
-  const combinedRaw = combinedRawAll.filter((x) => isEu27Listing(x));
-  const nonEuFilteredCount = combinedRawAll.length - combinedRaw.length;
+  const combinedEu = combinedRawAll.filter((x) => isEu27Listing(x));
+  const nonEuFilteredCount = combinedRawAll.length - combinedEu.length;
+  const hasFilters = Boolean(Number(filters?.minYear) || Number(filters?.maxPrice) || Number(filters?.maxKm));
+  const combinedRaw = hasFilters ? combinedEu.filter((x) => matchesUserFilters(x, query, filters)) : combinedEu;
   const { deduped: combinedListings, removedCount: dedupedCount } = deduplicateListings(combinedRaw);
   const overallRanked = scoreAndRankListings(combinedListings, query);
   latestAggregatedListings = overallRanked;
@@ -10096,7 +10212,11 @@ export async function searchAllMarketplaces(query, options = {}) {
   // Do NOT block 54 pure-HTTP EU-27 portals waiting for car.gr Chromium cold-start!
   const entries = getActiveMarketplaceTasks(query, options);
   const results = await Promise.all(entries.map((e) => e.run()));
-  return computeAggregatePayload(query, results, t0);
+  return computeAggregatePayload(query, results, t0, {
+    minYear: options.minYear || '',
+    maxPrice: options.maxPrice || '',
+    maxKm: options.maxKm || '',
+  });
 }
 
 const isMainModule =
@@ -11003,7 +11123,7 @@ if (isMainModule && cliQuery) {
           if (shouldIncludePayload) {
             hasEmittedFirstData = true;
             lastPartialEmitAt = now;
-            partial = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0);
+            partial = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0, { minYear, maxPrice, maxKm });
             if (enrichingDetails && partial.marketplaces[r.marketplace]) {
               partial.marketplaces[r.marketplace].enrichingDetails = true;
             }
@@ -11048,7 +11168,7 @@ if (isMainModule && cliQuery) {
           new Promise((r) => setTimeout(r, 22000)),
         ]);
 
-        const finalPayload = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0);
+        const finalPayload = computeAggregatePayload(q, Array.from(resultsByMarket.values()), t0, { minYear, maxPrice, maxKm });
         finalPayload.quota = quotaCheck.quota;
         sendEvent('complete', finalPayload);
         finishStream();

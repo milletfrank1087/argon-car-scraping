@@ -11,6 +11,7 @@ import {
   parseMakeModelQuery,
   classifyBodyStyle,
   isRelevantVehicleListing,
+  matchesUserFilters,
   scoreAndRankListings,
   computeAggregatePayload,
   applyArbitrageFields,
@@ -884,6 +885,45 @@ test('isEu27Listing strictly blocks UK, Switzerland, Norway, US and non-EU hosts
   const cyCar = { country: 'CY', url: 'https://www.car.com.cy/1' };
   assert.equal(isEu27Listing(cyCar), true);
   assert.equal(cyCar.isRhdMarket, true);
+});
+
+test('matchesUserFilters strictly enforces minYear, maxPrice, maxKm and blocks oldtimer/unknown-year/typo-gen leaks', () => {
+  // Rejects explicit older years (e.g. post-Stage-2 Blocket/DBA 1969/2018)
+  assert.equal(matchesUserFilters({ title: 'Chevrolet Corvette', year: 1969, priceEur: 37320, mileageKm: 80000 }, 'corvette', { minYear: '2021' }), false);
+  assert.equal(matchesUserFilters({ title: 'Chevrolet Corvette', year: 2018, priceEur: 105774, mileageKm: 25000 }, 'corvette', { minYear: '2021' }), false);
+  // Rejects unknown-year (year: null) used/oldtimer cars when minYear is active
+  assert.equal(matchesUserFilters({ title: 'Chevrolet Corvette C4 5.7', year: null, priceEur: 17990, mileageKm: null }, 'corvette', { minYear: '2021' }), false);
+  assert.equal(matchesUserFilters({ title: 'Chevrolet Corvette Stingray', year: null, priceEur: 55000, mileageKm: 45000 }, 'corvette', { minYear: '2021' }), false);
+  // Rejects seller re-registration typo year on older generations (C3/C4/C7 with yr=2022/2023/2024)
+  assert.equal(matchesUserFilters({ title: 'Chevrolet corvette c3 stingray 427ci v8', year: 2023, priceEur: 60000, mileageKm: 42000 }, 'corvette', { minYear: '2021' }), false);
+  assert.equal(matchesUserFilters({ title: 'CHEVROLET CORVETTE C4 Coupé 5.7 V8', year: 2024, priceEur: 21990, mileageKm: 90000 }, 'corvette', { minYear: '2021' }), false);
+  assert.equal(matchesUserFilters({ title: 'Chevrolet Corvette VII (C7) Stingray', year: 2021, priceEur: 76293, mileageKm: 30000 }, 'corvette', { minYear: '2021' }), false);
+  // Keeps valid 2021+, MY2026 titles, and brand-new unregistered stock (km <= 500)
+  assert.equal(matchesUserFilters({ title: 'Chevrolet Corvette C8 Stingray', year: 2022, priceEur: 94990, mileageKm: 10850 }, 'corvette', { minYear: '2021' }), true);
+  const my26 = { title: 'Chevrolet Corvette C8 MY2026 COUPE 3LT', year: null, priceEur: 124900, mileageKm: 10 };
+  assert.equal(matchesUserFilters(my26, 'corvette', { minYear: '2021' }), true);
+  assert.equal(my26.year, 2026);
+  const newUnreg = { title: 'Chevrolet Corvette C8 STINGRAY COUPE', year: null, registration: '- (First Registration)', priceEur: 111583, mileageKm: 10 };
+  assert.equal(matchesUserFilters(newUnreg, 'corvette', { minYear: '2021' }), true);
+  assert.ok(newUnreg.year >= 2025);
+  // Strictly enforces maxPrice and maxKm (rejects missing/null too)
+  assert.equal(matchesUserFilters({ title: 'Corvette C8', year: 2022, priceEur: 110000, mileageKm: 5000 }, 'corvette', { maxPrice: '100000' }), false);
+  assert.equal(matchesUserFilters({ title: 'Corvette C8', year: 2022, priceEur: 95000, mileageKm: null }, 'corvette', { maxKm: '30000' }), false);
+  assert.equal(matchesUserFilters({ title: 'Corvette C8', year: 2022, priceEur: 95000, mileageKm: 12000 }, 'corvette', { minYear: '2021', maxPrice: '100000', maxKm: '30000' }), true);
+  // Rejects Czech wheel sets under €6,000
+  assert.equal(isRelevantVehicleListing({ title: 'Corvette C8 komplet kola 245/35ZR19 305/30ZR20 originál', priceEur: 2654 }, 'corvette'), false);
+  // Central enforcement inside computeAggregatePayload drops leaked <minYear listings
+  const agg = computeAggregatePayload(
+    'corvette',
+    [{ marketplace: 'dba.dk', tookMs: 500, count: 2, listings: [
+      { marketplace: 'dba.dk', country: 'DK', id: '1', title: 'Chevrolet Corvette', year: 1969, priceEur: 37320, url: 'https://www.dba.dk/1' },
+      { marketplace: 'dba.dk', country: 'DK', id: '2', title: 'Chevrolet Corvette C8', year: 2022, priceEur: 105000, url: 'https://www.dba.dk/2' },
+    ] }],
+    Date.now(),
+    { minYear: '2021' }
+  );
+  assert.equal(agg.listings.length, 1);
+  assert.equal(agg.listings[0].year, 2022);
 });
 
 test('isRelevantVehicleListing enforces generation boundaries on corvette c8 and porsche 911 992', () => {
