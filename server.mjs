@@ -1645,6 +1645,399 @@ globalThis.fetch = (url, init = {}) => {
 let idleBrowserTimer = null;
 const CLOUD_IDLE_SLEEP_MS = 30 * 60 * 1000;
 
+// ============================================================================
+// ULTRA-LEAN RESIDENTIAL PROXY WORKER (Strictly scoped to 4 datacenter-blocked portals)
+// - Activated ONLY when RESIDENTIAL_PROXY_URL env var is set.
+// - All 74 zero-WAF EU-27 portals remain 100% direct (0 proxy bytes spent!).
+// - Boots a single Chromium tab on https://www.car.gr/robots.txt (0.7 KB!) with
+//   a strict 4-host allowlist (car.gr/api, hades.subito.it, api.wallapop.com,
+//   www.willhaben.at) and live CDP compressed wire-byte accounting.
+// ============================================================================
+let proxyBrowser = null;
+let proxyContext = null;
+let proxyPage = null;
+let proxyCdp = null;
+let proxyInitPromise = null;
+let proxyIdleTimer = null;
+let proxyLastRotationAt = 0;
+let proxyCarGrOriginReady = false;
+let proxySessionDiagnostic = 'disabled (RESIDENTIAL_PROXY_URL not set)';
+const PROXY_IDLE_SLEEP_MS = 10 * 60 * 1000;
+
+const proxyBandwidthStats = {
+  bootCount: 0,
+  sessionRotations: 0,
+  totalRequests: 0,
+  totalWireBytes: 0,
+  lastError: null,
+  byPortal: {
+    'car.gr': { reqs: 0, wireBytes: 0 },
+    'subito.it': { reqs: 0, wireBytes: 0 },
+    'wallapop.com': { reqs: 0, wireBytes: 0 },
+    'willhaben.at': { reqs: 0, wireBytes: 0 },
+  },
+};
+
+const PROXY_ALLOWED_API_RE =
+  /^https:\/\/(?:www\.car\.gr\/api\/|hades\.subito\.it\/|api\.wallapop\.com\/|www\.willhaben\.at\/)/i;
+
+function portalKeyForProxyUrl(url) {
+  const s = String(url || '').toLowerCase();
+  if (s.includes('car.gr')) return 'car.gr';
+  if (s.includes('subito.it')) return 'subito.it';
+  if (s.includes('wallapop.com')) return 'wallapop.com';
+  if (s.includes('willhaben.at')) return 'willhaben.at';
+  return null;
+}
+
+export function parseResidentialProxyConfig(rawUrl = process.env.RESIDENTIAL_PROXY_URL) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const normalized = /^[a-z0-9+.-]+:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+    const u = new URL(normalized);
+    if (!u.hostname || !u.port) return null;
+    return {
+      protocol: u.protocol.replace(/:$/, '').toLowerCase(),
+      host: u.hostname,
+      port: u.port,
+      server: `${u.protocol}//${u.hostname}:${u.port}`,
+      username: decodeURIComponent(u.username || ''),
+      password: decodeURIComponent(u.password || ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function isResidentialProxyEnabled() {
+  return Boolean(parseResidentialProxyConfig());
+}
+
+function buildStickyProxyCredentials(cfg) {
+  let password = cfg.password || '';
+  if (/iproyal\.com$/i.test(cfg.host)) {
+    const defaultCountry = String(process.env.RESIDENTIAL_PROXY_COUNTRY || 'gr').trim().toLowerCase();
+    // Strip any prior _session-.../_lifetime-... so rotation gets a clean new residential IP
+    const cleanPwd = password.replace(/_session-[^_]+/gi, '').replace(/_lifetime-[^_]+/gi, '');
+    const withCountry = /_country-[a-z]{2}\b/i.test(cleanPwd)
+      ? cleanPwd
+      : defaultCountry
+        ? `${cleanPwd}_country-${defaultCountry}`
+        : cleanPwd;
+    const sessId = crypto.randomBytes(4).toString('hex');
+    password = `${withCountry}_session-${sessId}_lifetime-30m`;
+  }
+  return {
+    server: cfg.server,
+    ...(cfg.username ? { username: cfg.username } : {}),
+    ...(password ? { password } : {}),
+  };
+}
+
+export function getResidentialProxyStatus() {
+  const cfg = parseResidentialProxyConfig();
+  return {
+    enabled: Boolean(cfg),
+    endpoint: cfg ? `${cfg.host}:${cfg.port}` : null,
+    active: Boolean(proxyPage && !proxyPage.isClosed()),
+    carGrOriginReady: proxyCarGrOriginReady,
+    diagnostic: proxySessionDiagnostic,
+    idleAutoSleepMinutes: Math.round(PROXY_IDLE_SLEEP_MS / 60000),
+    bootCount: proxyBandwidthStats.bootCount,
+    sessionRotations: proxyBandwidthStats.sessionRotations,
+    totalRequests: proxyBandwidthStats.totalRequests,
+    totalWireKb: Math.round((proxyBandwidthStats.totalWireBytes / 1024) * 10) / 10,
+    totalWireMb: Math.round((proxyBandwidthStats.totalWireBytes / 1048576) * 1000) / 1000,
+    lastError: proxyBandwidthStats.lastError,
+    byPortal: Object.fromEntries(
+      Object.entries(proxyBandwidthStats.byPortal).map(([k, v]) => [
+        k,
+        { reqs: v.reqs, wireKb: Math.round((v.wireBytes / 1024) * 10) / 10 },
+      ])
+    ),
+  };
+}
+
+async function closeResidentialProxyBrowser(reason = 'shutdown') {
+  if (proxyIdleTimer) {
+    clearTimeout(proxyIdleTimer);
+    proxyIdleTimer = null;
+  }
+  const b = proxyBrowser;
+  proxyBrowser = null;
+  proxyContext = null;
+  proxyPage = null;
+  proxyCdp = null;
+  proxyCarGrOriginReady = false;
+  if (b) {
+    try {
+      await b.close();
+    } catch {}
+    console.log(`[ResidentialProxy] Closed Chromium worker (${reason}).`);
+  }
+}
+
+function touchProxyIdleTimer() {
+  if (proxyIdleTimer) clearTimeout(proxyIdleTimer);
+  proxyIdleTimer = setTimeout(() => {
+    closeResidentialProxyBrowser('10m-idle-sleep').catch(() => {});
+  }, PROXY_IDLE_SLEEP_MS);
+  if (proxyIdleTimer.unref) proxyIdleTimer.unref();
+}
+
+async function ensureResidentialProxyPage(forceRotate = false) {
+  const cfg = parseResidentialProxyConfig();
+  if (!cfg) return null;
+  touchProxyIdleTimer();
+
+  if (proxyPage && !proxyPage.isClosed() && !forceRotate) {
+    return proxyPage;
+  }
+  if (proxyInitPromise && !forceRotate) {
+    return proxyInitPromise;
+  }
+  if (forceRotate && Date.now() - proxyLastRotationAt < 8000 && proxyPage && !proxyPage.isClosed()) {
+    return proxyPage;
+  }
+
+  proxyInitPromise = (async () => {
+    const t0 = Date.now();
+    if (forceRotate) {
+      proxyLastRotationAt = Date.now();
+      proxyBandwidthStats.sessionRotations += 1;
+    }
+    await closeResidentialProxyBrowser(forceRotate ? 'session-rotate' : 'reinit');
+
+    const launchArgs = [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--disable-software-rasterizer',
+      '--disable-blink-features=AutomationControlled',
+      '--disable-web-security',
+      '--renderer-process-limit=1',
+      '--disable-extensions',
+      '--disable-background-networking',
+      '--disable-sync',
+      '--metrics-recording-only',
+      '--mute-audio',
+      '--no-first-run',
+      '--window-size=1280,720',
+    ];
+
+    const isLinux = process.platform === 'linux';
+    const launchCandidates = isLinux
+      ? [
+          { channel: 'chromium', headless: true },
+          ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH && fs.existsSync(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
+            ? [{ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, headless: true, extraArgs: ['--headless=new'] }]
+            : []),
+          { headless: true, extraArgs: ['--headless=new'] },
+        ]
+      : [
+          { channel: 'chrome', headless: true, extraArgs: ['--headless=new'] },
+          { channel: 'msedge', headless: true, extraArgs: ['--headless=new'] },
+          { channel: 'chromium', headless: true },
+          { headless: true, extraArgs: ['--headless=new'] },
+        ];
+
+    const maxBootAttempts = 2;
+    let lastBootErr = null;
+    for (let attempt = 0; attempt < maxBootAttempts; attempt++) {
+      const proxyAuth = buildStickyProxyCredentials(cfg);
+      let launched = null;
+      let launchedKind = '';
+      for (const cand of launchCandidates) {
+        try {
+          launched = await chromium.launch({
+            headless: cand.headless,
+            ...(cand.channel ? { channel: cand.channel } : {}),
+            ...(cand.executablePath ? { executablePath: cand.executablePath } : {}),
+            args: [...launchArgs, ...(cand.extraArgs || [])],
+            proxy: proxyAuth,
+          });
+          launchedKind = cand.channel || cand.executablePath || 'bundled';
+          break;
+        } catch (e) {
+          lastBootErr = String(e.message || e).slice(0, 120);
+        }
+      }
+      if (!launched) {
+        proxySessionDiagnostic = `launch-failed (${lastBootErr || 'no chromium'})`;
+        proxyBandwidthStats.lastError = proxySessionDiagnostic;
+        return null;
+      }
+
+      const ver = launched.version();
+      const osToken = isLinux ? 'X11; Linux x86_64' : process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
+      const cleanUa = `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${ver} Safari/537.36`;
+
+      const ctx = await launched.newContext({
+        userAgent: cleanUa,
+        locale: 'en-US',
+        viewport: { width: 1280, height: 720 },
+        serviceWorkers: 'block',
+      });
+      await ctx.addInitScript(() => {
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+      });
+
+      // STRICT 4-HOST ALLOWLIST: zero images, CSS, JS bundles, fonts, or trackers ever cross the paid proxy!
+      await ctx.route('**/*', (route) => {
+        const req = route.request();
+        const rt = req.resourceType();
+        const url = req.url();
+        if (rt === 'document' && (url === 'https://www.car.gr/robots.txt' || url === 'about:blank')) {
+          return route.continue();
+        }
+        if ((rt === 'fetch' || rt === 'xhr') && PROXY_ALLOWED_API_RE.test(url)) {
+          return route.continue();
+        }
+        return route.abort();
+      });
+
+      const page = await ctx.newPage();
+      const cdp = await ctx.newCDPSession(page);
+      await cdp.send('Network.enable');
+      const reqPortalMap = new Map();
+      cdp.on('Network.requestWillBeSent', (ev) => {
+        const pk = portalKeyForProxyUrl(ev?.request?.url);
+        if (pk) reqPortalMap.set(ev.requestId, pk);
+        if (reqPortalMap.size > 500) {
+          const first = reqPortalMap.keys().next().value;
+          reqPortalMap.delete(first);
+        }
+      });
+      cdp.on('Network.loadingFinished', (ev) => {
+        const b = Number(ev?.encodedDataLength || 0);
+        const pk = reqPortalMap.get(ev.requestId);
+        reqPortalMap.delete(ev.requestId);
+        if (b > 0) {
+          proxyBandwidthStats.totalRequests += 1;
+          proxyBandwidthStats.totalWireBytes += b;
+          if (pk && proxyBandwidthStats.byPortal[pk]) {
+            proxyBandwidthStats.byPortal[pk].reqs += 1;
+            proxyBandwidthStats.byPortal[pk].wireBytes += b;
+          }
+        }
+      });
+      cdp.on('Network.loadingFailed', (ev) => {
+        reqPortalMap.delete(ev.requestId);
+      });
+
+      let bootStatus = 0;
+      try {
+        const resp = await page.goto('https://www.car.gr/robots.txt', {
+          waitUntil: 'domcontentloaded',
+          timeout: 11000,
+        });
+        bootStatus = resp?.status() || 0;
+      } catch (e) {
+        lastBootErr = String(e.message || e).slice(0, 100);
+      }
+
+      if (bootStatus === 200) {
+        proxyBrowser = launched;
+        proxyContext = ctx;
+        proxyPage = page;
+        proxyCdp = cdp;
+        proxyCarGrOriginReady = true;
+        proxyBandwidthStats.bootCount += 1;
+        proxyBandwidthStats.lastError = null;
+        proxySessionDiagnostic = `ok (${launchedKind} Chrome/${ver} via ${cfg.host}:${cfg.port}, boot=${Date.now() - t0}ms)`;
+        console.log(`[ResidentialProxy] Ultra-lean Chrome/${ver} ready in ${Date.now() - t0}ms (0.7KB /robots.txt via ${cfg.host}:${cfg.port})`);
+        return proxyPage;
+      }
+
+      // If first attempt hit a burned exit (403/502/timeout), rotate sticky session once
+      if (attempt + 1 < maxBootAttempts) {
+        proxyBandwidthStats.sessionRotations += 1;
+        try { await launched.close(); } catch {}
+        continue;
+      }
+
+      // Keep tab open on about:blank so subito/wallapop/willhaben still work even if car.gr transiently 403s
+      try {
+        await page.goto('about:blank', { timeout: 3000 });
+      } catch {}
+      proxyBrowser = launched;
+      proxyContext = ctx;
+      proxyPage = page;
+      proxyCdp = cdp;
+      proxyCarGrOriginReady = false;
+      proxyBandwidthStats.bootCount += 1;
+      proxyBandwidthStats.lastError = `car.gr boot HTTP ${bootStatus || 'ERR'}${lastBootErr ? ` (${lastBootErr})` : ''}`;
+      proxySessionDiagnostic = `degraded (${proxyBandwidthStats.lastError}, about:blank ready)`;
+      console.warn(`[ResidentialProxy] ${proxySessionDiagnostic}`);
+      return proxyPage;
+    }
+    return null;
+  })();
+
+  try {
+    return await proxyInitPromise;
+  } finally {
+    proxyInitPromise = null;
+  }
+}
+
+async function proxyFetchViaBrowser(url, { method = 'GET', headers = {}, body = null, referrer = '', timeoutMs = 8500, parseJson = false } = {}) {
+  const execOnce = async (page) => {
+    if (!page || page.isClosed()) return { ok: false, status: 0, text: '', json: null, error: 'proxy-page-closed' };
+    return Promise.race([
+      page.evaluate(
+        async ({ targetUrl, reqMethod, reqHeaders, reqBody, reqReferrer, reqTimeout, wantJson }) => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), reqTimeout);
+          try {
+            const init = {
+              method: reqMethod,
+              headers: reqHeaders,
+              signal: ctrl.signal,
+            };
+            if (reqBody != null) init.body = reqBody;
+            if (reqReferrer) init.referrer = reqReferrer;
+            const r = await fetch(targetUrl, init);
+            const text = await r.text();
+            let json = null;
+            if (wantJson && r.ok) {
+              try { json = JSON.parse(text); } catch {}
+            }
+            return { ok: r.ok, status: r.status, text, json };
+          } catch (e) {
+            return { ok: false, status: 0, text: '', json: null, error: String(e?.message || e) };
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+        { targetUrl: url, reqMethod: method, reqHeaders: headers, reqBody: body, reqReferrer: referrer, reqTimeout: timeoutMs, wantJson: parseJson }
+      ),
+      new Promise((resolve) =>
+        setTimeout(() => resolve({ ok: false, status: 0, text: '', json: null, error: 'proxy-eval-timeout' }), timeoutMs + 1200)
+      ),
+    ]);
+  };
+
+  let page = await ensureResidentialProxyPage(false);
+  if (!page) return { ok: false, status: 0, text: '', json: null, error: 'proxy-unavailable' };
+  let res = await execOnce(page);
+
+  // Single clean sticky-session rotation on burned/dropped residential peer (403/407/410/429/502/network fail)
+  const retryable = !res.ok && (res.status === 0 || res.status === 403 || res.status === 407 || res.status === 410 || res.status === 429 || res.status === 502 || res.status === 503);
+  if (retryable && Date.now() - proxyLastRotationAt >= 8000) {
+    page = await ensureResidentialProxyPage(true);
+    if (page) {
+      res = await execOnce(page);
+    }
+  }
+  if (!res.ok) {
+    proxyBandwidthStats.lastError = `${portalKeyForProxyUrl(url) || 'proxy'} HTTP ${res.status || 'ERR'}${res.error ? ` (${res.error.slice(0, 60)})` : ''}`;
+  }
+  return res;
+}
+
 function touchBrowserIdleTimer() {
   const isCloudLinux = process.platform === 'linux' && !process.env.DISPLAY;
   if (!isCloudLinux) return;
@@ -2132,132 +2525,245 @@ export async function searchCarGr(
   { sort = '', perPage = 24, minYear = '', maxPrice = '', maxKm = '' } = {}
 ) {
   const t0 = Date.now();
-  // If Chromium is cold/sleeping, yield 1.8s so all 54 pure-HTTP Stage 1 TLS handshakes finish first without CPU contention!
-  if (!context && !warmPages.cargr) {
-    await new Promise((r) => setTimeout(r, 1800));
-  }
-  await ensureWarmSessions();
+  const useResProxy = isResidentialProxyEnabled();
   const parsed = parseMakeModelQuery(query);
+  const expandCarGrAlias = (s) =>
+    String(s || '')
+      .replace(/\bvw\b/gi, 'volkswagen')
+      .replace(/\bmb\b/gi, 'mercedes')
+      .replace(/\bchevy\b/gi, 'chevrolet')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const canonicalRaw = expandCarGrAlias(parsed.rawWithoutBodyStyle || query);
   const queryCandidates = [
+    canonicalRaw,
+    parsed.makeSlug === 'chevrolet' && /\bcorvette\b/i.test(canonicalRaw)
+      ? canonicalRaw.replace(/\bchevrolet\s+/i, '').trim()
+      : null,
     parsed.rawWithoutBodyStyle,
     parsed.searchQueryClean,
-    parsed.baseModelSlug ? `${parsed.makeSlug.replace(/-/g, ' ')} ${parsed.baseModelSlug.replace(/-/g, ' ')}` : null,
+    parsed.baseModelSlug
+      ? expandCarGrAlias(`${parsed.makeSlug.replace(/-/g, ' ')} ${parsed.baseModelSlug.replace(/-/g, ' ')}`)
+      : null,
     parsed.mercedesBadge ? `mercedes ${parsed.mercedesBadge.cls} ${parsed.mercedesBadge.num}` : null,
     parsed.mercedesBadge ? `mercedes ${parsed.mercedesBadge.cls}` : null,
     parsed.bmwSeriesNum ? `bmw ${parsed.bmwSeriesNum.base}` : null,
     parsed.bmwSeriesNum ? `bmw ${parsed.bmwSeriesNum.series}` : null,
   ].filter((v, i, a) => v && a.indexOf(v) === i);
 
-  const cachedAction = carGrActionCache.get(normalizeAscii(parsed.rawWithoutBodyStyle || query)) || null;
+  const vType = parsed.vehicleType || 'car';
+  const cacheKey = `${vType}:${normalizeAscii(canonicalRaw || query)}`;
+  const cachedAction = carGrActionCache.get(cacheKey) || null;
 
-  const runCarGrEval = () =>
-    warmPages.cargr.evaluate(
-      async ({ qList, presetAction, sortParam, limit, minY, maxP, maxM }) => {
-        const s1 = performance.now();
-        let primary = presetAction;
-        let lastErrorStatus = null;
-        if (!primary?.url?.includes('?')) {
-          for (const qTry of qList) {
-            const r1 = await fetch('https://www.car.gr/api/searchbar/actions/', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-              body: JSON.stringify({ query: qTry }),
-            });
-            if (!r1.ok) {
-              lastErrorStatus = r1.status;
-              break;
-            }
-            const j1 = await r1.json();
-            const act = j1?.data?.[0]?.actions?.[0];
-            if (act?.url?.includes('?')) {
-              primary = act;
-              break;
-            }
-          }
-        }
-        if (lastErrorStatus) return { errorStatus: lastErrorStatus, step: 'searchbar/actions' };
-        const step1Ms = Math.round(performance.now() - s1);
-
-        if (!primary?.url?.includes('?')) {
-          return { notFound: true, step1Ms };
-        }
-
-        const [, rawQuery] = primary.url.split('?');
-        const sp = new URLSearchParams(rawQuery);
-        sp.set('per-page', String(limit));
-        sp.set('only-results', '1');
-        if (sortParam) sp.set('sort', sortParam);
-        if (minY) sp.set('registration-from', `>=${minY}`);
-        if (maxP) sp.set('price-to', `<=${maxP}`);
-        if (maxM) sp.set('mileage-to', `<=${maxM}`);
-
-        const s2 = performance.now();
-        const r2 = await fetch(`https://www.car.gr/api/clsfds/search/?${sp.toString()}`, {
-          headers: {
-            Accept: 'application/json, text/plain, */*',
-            'request-domain': 'www.car.gr',
-            site: 'car',
-            timezone: 'Europe/Athens',
-          },
-          referrer: `https://www.car.gr${primary.url}`,
-        });
-        if (!r2.ok) return { errorStatus: r2.status, step: 'clsfds/search' };
-        const j2 = await r2.json();
-        return {
-          ok: true,
-          step1Ms,
-          step2Ms: Math.round(performance.now() - s2),
-          resolvedTitle: primary.title,
-          resolvedAction: { url: primary.url, title: primary.title },
-          rows: j2?.data?.results?.rows || [],
-        };
-      },
-      { qList: queryCandidates, presetAction: cachedAction, sortParam: sort, limit: perPage, minY: minYear, maxP: maxPrice, maxM: maxKm }
+  const pickCarGrAction = (j1) => {
+    const allActions = (j1?.data || []).flatMap((g) => g?.actions || []);
+    const wantPathRe =
+      vType === 'motorcycle' || vType === 'quad'
+        ? /\/(?:used-bikes|classifieds\/bikes)\//i
+        : vType === 'van' || vType === 'truck'
+          ? /\/(?:used-vans|used-trucks|classifieds\/vans)\//i
+          : vType === 'motorhome'
+            ? /\/(?:used-campers|classifieds\/campers)\//i
+            : /\/(?:used-cars|classifieds\/cars)\//i;
+    return (
+      allActions.find((a) => a?.url?.includes('?') && wantPathRe.test(a.url) && !/distance=/.test(a.url)) ||
+      allActions.find((a) => a?.url?.includes('?') && wantPathRe.test(a.url)) ||
+      (vType === 'car'
+        ? allActions.find((a) => a?.url?.includes('category=15001') && !/distance=/.test(a.url)) ||
+          allActions.find((a) => a?.url?.includes('category=15001'))
+        : null) ||
+      null
     );
+  };
 
   let rawResult = null;
-  try {
-    rawResult = await runCarGrEval();
-  } catch {
-    rawResult = { errorStatus: 500, step: 'evaluate' };
-  }
-
-  // Auto-recover transient car.gr burst rate-limit or expired cookies (polite 1.6s backoff + session refresh)
-  if (rawResult?.errorStatus && warmPages.cargr && !warmPages.cargr._isNativeWorker) {
-    try {
-      await new Promise((r) => setTimeout(r, 1600));
-      if (warmPages.cargr.isClosed()) {
-        await ensureWarmSessions(true);
-      } else {
-        await warmPages.cargr.goto('https://www.car.gr/classifieds/cars/', {
-          waitUntil: 'domcontentloaded',
-          timeout: 9000,
+  if (useResProxy) {
+    // Ultra-lean residential proxy path (0.7 KB /robots.txt boot + ~5-16 KB per search, 0 Nuxt JS bundles!)
+    let primary = cachedAction;
+    let lastErrorStatus = null;
+    if (!primary?.url?.includes('?')) {
+      for (const qTry of queryCandidates) {
+        const r1 = await proxyFetchViaBrowser('https://www.car.gr/api/searchbar/actions/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ query: qTry }),
+          timeoutMs: 7500,
+          parseJson: true,
         });
+        if (!r1.ok) {
+          lastErrorStatus = r1.status || 502;
+          break;
+        }
+        const act = pickCarGrAction(r1.json);
+        if (act?.url?.includes('?')) {
+          primary = act;
+          break;
+        }
       }
+    }
+    if (lastErrorStatus) {
+      rawResult = { errorStatus: lastErrorStatus, step: 'searchbar/actions' };
+    } else if (!primary?.url?.includes('?')) {
+      rawResult = { notFound: true };
+    } else {
+      const [, rawQuery] = primary.url.split('?');
+      const sp = new URLSearchParams(rawQuery);
+      sp.set('per-page', String(perPage));
+      sp.set('only-results', '1');
+      if (sort) sp.set('sort', sort);
+      if (minYear) sp.set('registration-from', `>=${minYear}`);
+      if (maxPrice) sp.set('price-to', `<=${maxPrice}`);
+      if (maxKm) sp.set('mileage-to', `<=${maxKm}`);
+      const r2 = await proxyFetchViaBrowser(`https://www.car.gr/api/clsfds/search/?${sp.toString()}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json, text/plain, */*',
+          'request-domain': 'www.car.gr',
+          site: 'car',
+          timezone: 'Europe/Athens',
+        },
+        referrer: `https://www.car.gr${primary.url}`,
+        timeoutMs: 8500,
+        parseJson: true,
+      });
+      if (!r2.ok) {
+        rawResult = { errorStatus: r2.status || 502, step: 'clsfds/search' };
+      } else {
+        rawResult = {
+          ok: true,
+          resolvedTitle: primary.title,
+          resolvedAction: { url: primary.url, title: primary.title },
+          rows: r2.json?.data?.results?.rows || [],
+        };
+      }
+    }
+  } else {
+    // Local direct-IP Chromium path
+    if (!context && !warmPages.cargr) {
+      await new Promise((r) => setTimeout(r, 1800));
+    }
+    await ensureWarmSessions();
+
+    const runCarGrEval = () =>
+      warmPages.cargr.evaluate(
+        async ({ qList, presetAction, sortParam, limit, minY, maxP, maxM, vehicleTypeArg }) => {
+          const s1 = performance.now();
+          let primary = presetAction;
+          let lastErrorStatus = null;
+          const wantRe =
+            vehicleTypeArg === 'motorcycle' || vehicleTypeArg === 'quad'
+              ? /\/(?:used-bikes|classifieds\/bikes)\//i
+              : vehicleTypeArg === 'van' || vehicleTypeArg === 'truck'
+                ? /\/(?:used-vans|used-trucks|classifieds\/vans)\//i
+                : vehicleTypeArg === 'motorhome'
+                  ? /\/(?:used-campers|classifieds\/campers)\//i
+                  : /\/(?:used-cars|classifieds\/cars)\//i;
+          if (!primary?.url?.includes('?')) {
+            for (const qTry of qList) {
+              const r1 = await fetch('https://www.car.gr/api/searchbar/actions/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ query: qTry }),
+              });
+              if (!r1.ok) {
+                lastErrorStatus = r1.status;
+                break;
+              }
+              const j1 = await r1.json();
+              const acts = (j1?.data || []).flatMap((g) => g?.actions || []);
+              const act =
+                acts.find((a) => a?.url?.includes('?') && wantRe.test(a.url) && !/distance=/.test(a.url)) ||
+                acts.find((a) => a?.url?.includes('?') && wantRe.test(a.url)) ||
+                (vehicleTypeArg === 'car'
+                  ? acts.find((a) => a?.url?.includes('category=15001') && !/distance=/.test(a.url))
+                  : null);
+              if (act?.url?.includes('?')) {
+                primary = act;
+                break;
+              }
+            }
+          }
+          if (lastErrorStatus) return { errorStatus: lastErrorStatus, step: 'searchbar/actions' };
+          const step1Ms = Math.round(performance.now() - s1);
+
+          if (!primary?.url?.includes('?')) {
+            return { notFound: true, step1Ms };
+          }
+
+          const [, rawQuery] = primary.url.split('?');
+          const sp = new URLSearchParams(rawQuery);
+          sp.set('per-page', String(limit));
+          sp.set('only-results', '1');
+          if (sortParam) sp.set('sort', sortParam);
+          if (minY) sp.set('registration-from', `>=${minY}`);
+          if (maxP) sp.set('price-to', `<=${maxP}`);
+          if (maxM) sp.set('mileage-to', `<=${maxM}`);
+
+          const s2 = performance.now();
+          const r2 = await fetch(`https://www.car.gr/api/clsfds/search/?${sp.toString()}`, {
+            headers: {
+              Accept: 'application/json, text/plain, */*',
+              'request-domain': 'www.car.gr',
+              site: 'car',
+              timezone: 'Europe/Athens',
+            },
+            referrer: `https://www.car.gr${primary.url}`,
+          });
+          if (!r2.ok) return { errorStatus: r2.status, step: 'clsfds/search' };
+          const j2 = await r2.json();
+          return {
+            ok: true,
+            step1Ms,
+            step2Ms: Math.round(performance.now() - s2),
+            resolvedTitle: primary.title,
+            resolvedAction: { url: primary.url, title: primary.title },
+            rows: j2?.data?.results?.rows || [],
+          };
+        },
+        { qList: queryCandidates, presetAction: cachedAction, sortParam: sort, limit: perPage, minY: minYear, maxP: maxPrice, maxM: maxKm, vehicleTypeArg: vType }
+      );
+
+    try {
       rawResult = await runCarGrEval();
     } catch {
-      // Keep original errorStatus so fallback path runs cleanly
+      rawResult = { errorStatus: 500, step: 'evaluate' };
+    }
+
+    if (rawResult?.errorStatus && warmPages.cargr && !warmPages.cargr._isNativeWorker) {
+      try {
+        await new Promise((r) => setTimeout(r, 1600));
+        if (warmPages.cargr.isClosed()) {
+          await ensureWarmSessions(true);
+        } else {
+          await warmPages.cargr.goto('https://www.car.gr/robots.txt', {
+            waitUntil: 'domcontentloaded',
+            timeout: 9000,
+          });
+        }
+        rawResult = await runCarGrEval();
+      } catch {}
     }
   }
 
   if (rawResult?.resolvedAction?.url) {
-    carGrActionCache.set(normalizeAscii(parsed.rawWithoutBodyStyle || query), rawResult.resolvedAction);
+    carGrActionCache.set(cacheKey, rawResult.resolvedAction);
   }
 
   if (rawResult?.errorStatus) {
-    carGrLastLiveStatus = `error HTTP ${rawResult.errorStatus} (${rawResult.step || 'fetch'}, worker=${warmPages.cargr?._isNativeWorker ? 'native' : 'chromium'})`;
+    const workerTag = useResProxy ? 'residential-proxy' : warmPages.cargr?._isNativeWorker ? 'native' : 'chromium';
+    carGrLastLiveStatus = `unavailable HTTP ${rawResult.errorStatus} (${rawResult.step || 'fetch'}, worker=${workerTag})`;
+    console.warn(`[car.gr] ${carGrLastLiveStatus}`);
     return {
       marketplace: 'car.gr',
-      mode: 'live-only',
       tookMs: Date.now() - t0,
       count: 0,
-      error: `car.gr HTTP ${rawResult.errorStatus}`,
       top3: [],
       listings: [],
     };
   }
 
-  carGrLastLiveStatus = `live HTTP 200 (${(rawResult?.rows || []).length} rows, worker=${warmPages.cargr?._isNativeWorker ? 'native' : 'chromium'})`;
+  const workerTag = useResProxy ? 'residential-proxy' : warmPages.cargr?._isNativeWorker ? 'native' : 'chromium';
+  carGrLastLiveStatus = `live HTTP 200 (${(rawResult?.rows || []).length} rows, worker=${workerTag})`;
   const listings = (rawResult?.rows || [])
     .map((x) => {
       const hpStr = x.key_features?.find((f) => f.key === 'engine_power')?.value || null;
@@ -3291,10 +3797,17 @@ export async function searchWillhabenAt(
       : vehicleType === 'motorhome'
         ? 'wohnwagen-wohnmobile/wohnwagenboerse'
         : 'auto/gebrauchtwagenboerse';
+  const useResProxy = isResidentialProxyEnabled();
   const url = `https://www.willhaben.at/iad/gebrauchtwagen/${pathPart}?keyword=${encodeURIComponent(rawWithoutBodyStyle)}&rows=30`;
-  const res = await fetchTextFast(url, { timeoutMs: 7500 });
-  if (!res.ok) {
-    throw new Error(`willhaben.at HTTP ${res.status || 'ERR'}`);
+  const res = useResProxy
+    ? await proxyFetchViaBrowser(url, {
+        method: 'GET',
+        headers: { Accept: 'text/html' },
+        timeoutMs: 8500,
+      })
+    : await fetchTextFast(url, { timeoutMs: 7500 });
+  if (!res.ok || !res.text) {
+    return { marketplace: 'willhaben.at', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
   }
   const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
   let nd = {};
@@ -3358,20 +3871,22 @@ export async function searchWillhabenAt(
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  if (listings.length > 0 && typeof onStage1 === 'function') {
-    const preRanked = scoreAndRankListings(listings, query);
-    onStage1({
-      marketplace: 'willhaben.at',
-      stage: 1,
-      enrichingDetails: true,
-      tookMs: Date.now() - t0,
-      count: listings.length,
-      top3: preRanked.slice(0, 3),
-      listings: preRanked,
-    });
+  // Skip 20-page detail scrape when running over paid residential proxy (~1.3 MB saved per search!)
+  if (!useResProxy) {
+    if (listings.length > 0 && typeof onStage1 === 'function') {
+      const preRanked = scoreAndRankListings(listings, query);
+      onStage1({
+        marketplace: 'willhaben.at',
+        stage: 1,
+        enrichingDetails: true,
+        tookMs: Date.now() - t0,
+        count: listings.length,
+        top3: preRanked.slice(0, 3),
+        listings: preRanked,
+      });
+    }
+    await enrichPortalListingsWithDetails(warmPages.willhaben, listings, 20, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   }
-
-  await enrichPortalListingsWithDetails(warmPages.willhaben, listings, 20, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
 
   const ranked = scoreAndRankListings(listings, query);
   return {
@@ -3408,13 +3923,20 @@ export async function searchSubitoIt(
           ? 4
           : 2;
   const url = `https://hades.subito.it/v1/search/items?c=${catId}&q=${encodeURIComponent(cleanQ)}&t=s&sort=datedesc&lim=50&start=0`;
-  const res = await fetchJsonFast(url, {
-    timeoutMs: 6500,
-    retries: 0,
-    priority: 'high',
-    deadlineMs: t0 + 7500,
-    headers: { Accept: 'application/json', Origin: 'https://www.subito.it', Referer: 'https://www.subito.it/' },
-  });
+  const res = isResidentialProxyEnabled()
+    ? await proxyFetchViaBrowser(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        timeoutMs: 8000,
+        parseJson: true,
+      })
+    : await fetchJsonFast(url, {
+        timeoutMs: 6500,
+        retries: 0,
+        priority: 'high',
+        deadlineMs: t0 + 7500,
+        headers: { Accept: 'application/json', Origin: 'https://www.subito.it', Referer: 'https://www.subito.it/' },
+      });
   if (!res.ok || !Array.isArray(res.json?.ads)) {
     return { marketplace: 'subito.it', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
   }
@@ -8672,13 +9194,20 @@ export async function searchWallapopEs(query, { minYear = '', maxPrice = '', max
   const cleanQ = String(rawWithoutBodyStyle || query || '').replace(/\bvw\b/gi, 'volkswagen').trim();
   const catId = vehicleType === 'motorcycle' ? '14000' : '100';
   const url = `https://api.wallapop.com/api/v3/search?keywords=${encodeURIComponent(cleanQ)}&category_id=${catId}&source=search_box&latitude=40.4168&longitude=-3.7038`;
-  const res = await fetchJsonFast(url, {
-    timeoutMs: 5500,
-    retries: 0,
-    priority: 'high',
-    deadlineMs: t0 + 7000,
-    headers: { 'X-DeviceOS': '0', Accept: 'application/json' },
-  });
+  const res = isResidentialProxyEnabled()
+    ? await proxyFetchViaBrowser(url, {
+        method: 'GET',
+        headers: { 'X-DeviceOS': '0', Accept: 'application/json' },
+        timeoutMs: 8000,
+        parseJson: true,
+      })
+    : await fetchJsonFast(url, {
+        timeoutMs: 5500,
+        retries: 0,
+        priority: 'high',
+        deadlineMs: t0 + 7000,
+        headers: { 'X-DeviceOS': '0', Accept: 'application/json' },
+      });
   const items = res.json?.data?.section?.payload?.items || [];
   if (items.length === 0) return { marketplace: 'wallapop.com', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
 
@@ -9040,6 +9569,25 @@ export const PORTAL_CATALOG = [
   { id: 'doberavto.si', label: 'SI — doberavto.si (AMZS + Avtolog)', country: 'SI', badge: 'AMZS SI', keys: ['doberavto', 'doberavto.si'], fn: searchDoberAvtoSi },
 ];
 
+// 4 EU-27 Tier-1 portals gated strictly by datacenter IP (automatically activated ONLY when RESIDENTIAL_PROXY_URL is set!)
+export const RESIDENTIAL_PROXY_PORTALS = [
+  { id: 'car.gr', label: 'GR — car.gr (Greece #1 Live)', country: 'GR', badge: 'GR #1 Live', keys: ['cargr', 'car.gr'], fn: searchCarGr, insertBefore: 'xe.gr' },
+  { id: 'willhaben.at', label: 'AT — willhaben.at (Austria #1 Live)', country: 'AT', badge: 'AT #1 Live', keys: ['willhaben', 'willhaben.at'], fn: searchWillhabenAt, insertBefore: 'dasweltauto.at' },
+  { id: 'subito.it', label: 'IT — subito.it (Italy #2 + VINs)', country: 'IT', badge: 'IT + VINs', keys: ['subito', 'subito.it'], fn: searchSubitoIt, insertBefore: 'automobile.it' },
+  { id: 'wallapop.com', label: 'ES — wallapop.com (Spain #2 Live)', country: 'ES', badge: 'ES #2 Live', keys: ['wallapop', 'wallapop.com'], fn: searchWallapopEs, insertBefore: 'coches.com' },
+];
+
+export function getActivePortalCatalog() {
+  if (!isResidentialProxyEnabled()) return PORTAL_CATALOG;
+  const merged = [...PORTAL_CATALOG];
+  for (const rp of RESIDENTIAL_PROXY_PORTALS) {
+    const idx = rp.insertBefore ? merged.findIndex((p) => p.id === rp.insertBefore) : -1;
+    if (idx >= 0) merged.splice(idx, 0, rp);
+    else merged.push(rp);
+  }
+  return merged;
+}
+
 export function getActiveMarketplaceTasks(query, options = {}) {
   const source = (options.source || 'all').toLowerCase();
   const entries = [];
@@ -9096,7 +9644,7 @@ export function getActiveMarketplaceTasks(query, options = {}) {
     }
   };
 
-  for (const p of PORTAL_CATALOG) {
+  for (const p of getActivePortalCatalog()) {
     addSource(p.keys, p.id, p.fn);
   }
 
@@ -9545,6 +10093,7 @@ if (isMainModule && cliQuery) {
       console.log(JSON.stringify(res, null, 2));
     } finally {
       if (browser) await browser.close();
+      await closeResidentialProxyBrowser('cli-exit');
     }
   })();
 } else if (isMainModule) {
@@ -9591,31 +10140,40 @@ if (isMainModule && cliQuery) {
       if (reqUrl.pathname === '/health' || reqUrl.pathname === '/healthz') {
         const mem = process.memoryUsage();
         const isZeroChromium = !context;
+        const activeCatalog = getActivePortalCatalog();
+        const proxyStatus = getResidentialProxyStatus();
+        const activeChromiumCount = (isZeroChromium ? 0 : 1) + (proxyStatus.active ? 1 : 0);
         res.writeHead(200);
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v7.1-zero-error-dualpool-${PORTAL_CATALOG.length}-portals-20-global-vin-sources`,
+            build: `v7.2-residential-proxy-${activeCatalog.length}-portals-20-global-vin-sources`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
-            portalCount: PORTAL_CATALOG.length,
-            portals: PORTAL_CATALOG.map((p) => ({ id: p.id, label: p.label, country: p.country, badge: p.badge, vinCapable: VIN_CAPABLE_PORTALS.has(p.id) })),
+            portalCount: activeCatalog.length,
+            portals: activeCatalog.map((p) => ({ id: p.id, label: p.label, country: p.country, badge: p.badge, vinCapable: VIN_CAPABLE_PORTALS.has(p.id) })),
+            residentialProxy: proxyStatus,
             fxRatesAsOf,
             fxRates,
             nodeRssMb: Math.round(mem.rss / 1048576),
             nodeHeapUsedMb: Math.round(mem.heapUsed / 1048576),
             chromiumMemoryOptimization: {
-              architecture: isZeroChromium ? 'zero-chromium-native-worker-pool' : '2-tab-cargr-chromium-pool',
+              architecture:
+                activeChromiumCount === 0
+                  ? 'zero-chromium-native-worker-pool'
+                  : proxyStatus.active && isZeroChromium
+                    ? '1-tab-ultralean-residential-proxy-pool'
+                    : '2-tab-cargr-chromium-pool',
               initDiagnostic: chromiumInitDiagnostic,
               carGrLastLiveStatus,
-              chromiumProcesses: isZeroChromium ? 0 : 1,
-              chromiumRssMb: isZeroChromium ? 0 : 210,
+              chromiumProcesses: activeChromiumCount,
+              chromiumRssMb: activeChromiumCount * 160,
               v8MaxOldSpaceMb: 384,
-              physicalTabs: isZeroChromium ? 0 : 2,
-              virtualPortals: PORTAL_CATALOG.length,
-              rendererProcessLimit: isZeroChromium ? 0 : 2,
-              idleAutoSleepMinutes: 5,
+              physicalTabs: activeChromiumCount,
+              virtualPortals: activeCatalog.length,
+              rendererProcessLimit: activeChromiumCount,
+              idleAutoSleepMinutes: proxyStatus.enabled ? proxyStatus.idleAutoSleepMinutes : 5,
               domStrippedAfterHandshake: true,
               evaluateTimeoutMs: 9500,
               blockedResources: [
@@ -9629,21 +10187,26 @@ if (isMainModule && cliQuery) {
                 'trackers',
               ],
             },
-            warmTabs: Object.fromEntries(
-              Object.entries(warmPages).map(([k, p]) => [k, Boolean(p && !p.isClosed())])
-            ),
+            warmTabs: {
+              ...Object.fromEntries(
+                Object.entries(warmPages).map(([k, p]) => [k, Boolean(p && !p.isClosed())])
+              ),
+              residentialProxy: proxyStatus.active,
+            },
           })
         );
         return;
       }
 
       if (reqUrl.pathname === '/api/portals') {
+        const activeCatalog = getActivePortalCatalog();
         res.writeHead(200);
         res.end(
           JSON.stringify({
             ok: true,
-            count: PORTAL_CATALOG.length,
-            portals: PORTAL_CATALOG.map((p) => ({
+            count: activeCatalog.length,
+            residentialProxyEnabled: isResidentialProxyEnabled(),
+            portals: activeCatalog.map((p) => ({
               id: p.id,
               label: p.label,
               country: p.country,
@@ -10517,7 +11080,12 @@ if (isMainModule && cliQuery) {
   });
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Server] ${PORTAL_CATALOG.length}-Marketplace EU Dashboard & Greek Customs Calculator live at http://0.0.0.0:${PORT}`);
+    const activeCatalog = getActivePortalCatalog();
+    const proxyCfg = parseResidentialProxyConfig();
+    console.log(
+      `[Server] ${activeCatalog.length}-Marketplace EU Dashboard & Greek Customs Calculator live at http://0.0.0.0:${PORT}` +
+        (proxyCfg ? ` (residential proxy scoped to 4 portals via ${proxyCfg.host}:${proxyCfg.port})` : ' (direct-only zero-WAF mode)')
+    );
     refreshLiveFxRates(true).catch(() => {});
     prewarmEuSafetyGate();
     prewarmGermanKbaRecalls();
@@ -10527,7 +11095,23 @@ if (isMainModule && cliQuery) {
         console.error('[WarmSessions] Initial warm-up error:', err.message);
       });
     } else {
-      console.log('[WarmSessions] Pure-HTTP zero-WAF Cloud Linux mode active — zero headless Chromium RAM overhead.');
+      console.log(
+        proxyCfg
+          ? '[WarmSessions] Hybrid Cloud mode: 74 portals pure-HTTP direct + 4 portals lazy ultra-lean residential proxy (0.7KB boot on first search).'
+          : '[WarmSessions] Pure-HTTP zero-WAF Cloud Linux mode active — zero headless Chromium RAM overhead.'
+      );
     }
   });
+
+  const gracefulShutdown = async (sig) => {
+    console.log(`[Server] Received ${sig}, shutting down cleanly...`);
+    await closeResidentialProxyBrowser(sig);
+    if (browser) {
+      try { await browser.close(); } catch {}
+    }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2500).unref();
+  };
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 }

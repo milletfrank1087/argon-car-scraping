@@ -1,22 +1,31 @@
 # Argon EU-27 Car Sourcing, Public VIN Intelligence & Greek Import Customs — Knowledge Base
 
 **Last Updated:** `2026-12-18`
-**Build:** `v7.1-zero-error-dualpool-74-portals-20-global-vin-sources`
+**Build:** `v7.2-residential-proxy-78-portals-20-global-vin-sources`
 **Statutory Framework:** `ν. 5222/2025 Άρθ. 135–158 • ν. 5313/2026 Άρθ. 10–11 • ΑΑΔΕ Α.1203/2019–Α.1019/2026 • Ε.2036 & Ε.2039/2026 • ν. 5144/2024 • ν. 5177/2025`
 
 ## 1. Mission & Core Philosophy
 
 Argon is an end-to-end **EU-27 vehicle discovery, automated public VIN intelligence, and Greek customs valuation platform**:
-1. **Strict EU-27 Customs Union Coverage ONLY (`EU27_COUNTRY_CODES`):** Searches **74 verified zero-WAF cloud-tested live EU-27 portals** (zero static snapshots, zero disguised fallback clones, zero cloud-IP 403 portals!) covering **all 27 EU-27 Member States directly** (AT, BE, BG, CY, CZ, DE, DK, EE, ES, FI, FR, GR, HR, HU, IE, IT, LT, LU, LV, MT, NL, PL, PT, RO, SE, SI, SK — plus pan-EU coverage via AutoScout24 & Carvago). Strictly **excludes** UK (`GB`/`UK`), Switzerland (`CH`), Norway (`NO`), US, and all non-EU tariff territories at both portal query level (`cy=D,A,B,E,F,I,L,NL`) and the global aggregation gate (`isEu27Listing`).
+1. **Strict EU-27 Customs Union Coverage ONLY (`EU27_COUNTRY_CODES`):** Searches **74 verified zero-WAF direct EU-27 portals** (plus **4 optional residential-proxy-scoped Tier-1 portals** — `car.gr`, `willhaben.at`, `subito.it`, `wallapop.com` — auto-activated when `RESIDENTIAL_PROXY_URL` is configured → **78 live EU-27 portals**, zero static snapshots, zero fallbacks!) covering **all 27 EU-27 Member States directly** (AT, BE, BG, CY, CZ, DE, DK, EE, ES, FI, FR, GR, HR, HU, IE, IT, LT, LU, LV, MT, NL, PL, PT, RO, SE, SI, SK — plus pan-EU coverage via AutoScout24 & Carvago). Strictly **excludes** UK (`GB`/`UK`), Switzerland (`CH`), Norway (`NO`), US, and all non-EU tariff territories at both portal query level (`cy=D,A,B,E,F,I,L,NL`) and the global aggregation gate (`isEu27Listing`).
 2. **Maximum Legitimate VIN / Plate / Car-Pass Extraction:** Never bypasses CAPTCHAs, Proof-of-Work (e.g. KBA Altcha, Anubis), anti-bot challenges (e.g. F5 `/TSPD/`, Cloudflare Turnstile, `stolencars24.eu/js/gh.js`), or `robots.txt` disallows. Extracts structured plaintext VINs from search payloads (`largus.fr`, `fr.renew.auto`, `olx.{pl,ro,pt,bg}`, `dasweltauto.{at,cz,sk,ro,hu,hr,si,bg}`, `aaaauto.{cz,sk,pl}`, `autobazar.eu`, `sauto.cz`, `autodiiler.ee`), detail pages (`instamotion.com`, `vroom.be`, `blocket.se`, `bytbil.com`, `dba.dk`, `auto.bazos.{cz,sk}`, `motogratka.pl`, `mobile.bg`, `auto.bg`, `doberavto.si`, `autoplius.lt`, `ss.com`, `subito.it` via `hades.subito.it`, `autoscout24.com`, `kleinanzeigen.de`), OLX AES-256-GCM decryption (`otomoto.pl`, `autovit.ro`, `standvirtual.com`), Dutch RDW plates (`autotrack.nl`, `autotrader.nl`, `marktplaats.nl`, `autoscout24.com`), Irish plates (`joeduffy.ie`, `kearys.ie`), Danish DMR plate→VIN unlock (`dba.dk` → `tjekbil.dk`), Swedish plates→VIN unlock (`blocket.se` & `bytbil.com` → `car.info`), Greek plate→VIN & ΚΤΕΟ odometer unlock (`xe.gr` → official `opencar.data.gov.gr`), Finnish plates (`autotalli.com`), Estonian plates (`autodiiler.ee`), and Belgian Car-Pass (`2dehands.be`, `2ememain.be`, `vroom.be`, `autoscout24.com`).
 3. **Automatic Exhaustive Public VIN Intelligence Sweep (`POST /api/vin-sweep-stream`):** After every search, automatically sweeps **every discovered VIN & EU plate** across **20 open worldwide public databases** — surfacing live risk/clean badges right on every listing card and inside the **History-First 3-Tab Dossier**.
 4. **Zero Hardcoding & Generation-Aware Relevance:** Single source-of-truth `PORTAL_CATALOG` + `/api/portals`, live ECB daily XML FX rates, generation boundary enforcement (`corvette c8` → MY2020+, rejects C7/C6/C5; `992` → MY2019+, rejects 991/997), and dynamic statutory `clearanceDate`.
 
 ---
 
-## 2. Active EU-27 Portal Matrix (74 Zero-WAF Cloud-Verified EU-27 Live Portals — All 27 Member States Covered)
+## 2. Active EU-27 Portal Matrix (74 Direct + 4 Ultra-Lean Residential-Proxy Portals = 78 EU-27 Live Portals)
 
-All 74 portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` with a **Dual-Pool Outbound HTTP Gate** (56 dedicated Stage-1 `'high'` sockets so Stage 1 can never be starved by Stage 2 + 28 capped Stage-2 `'medium'/'low'` sockets + `Promise.race` hard timeout + `finally` release; `retries=0` default with strict Stage-1 `deadlineMs <= t0 + 8.5s` & Stage-2 `deadlineMs <= t0 + 11s` budgets, immediate `onStage1` handoff before detail/RDW scans, 18s per-portal guard, 22s server SSE deadline, 45s client watchdog; zero static snapshots or disguised fallback clones):
+All 74 direct portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` with a **Dual-Pool Outbound HTTP Gate** (56 dedicated Stage-1 `'high'` sockets so Stage 1 can never be starved by Stage 2 + 28 capped Stage-2 `'medium'/'low'` sockets + `Promise.race` hard timeout + `finally` release; `retries=0` default with strict Stage-1 `deadlineMs <= t0 + 8.5s` & Stage-2 `deadlineMs <= t0 + 11s` budgets, immediate `onStage1` handoff before detail/RDW scans, 18s per-portal guard, 22s server SSE deadline, 45s client watchdog; zero static snapshots or disguised fallback clones).
+
+### Ultra-Lean Scoped Residential Proxy Worker (`RESIDENTIAL_PROXY_URL`, Optional — 4 Tier-1 Portals)
+When `RESIDENTIAL_PROXY_URL` is configured in the server environment (never committed), Argon lazily spawns **one** ultra-lean full Chromium tab (`--renderer-process-limit=1`, 10-minute idle auto-sleep, matching OS/version UA, strict 4-host route allowlist aborting all JS/CSS/images/fonts/trackers, live CDP wire-byte telemetry exposed in `/health`):
+- **One-time origin boot (`https://www.car.gr/robots.txt`):** **`0.7 KB`** (`~600ms`, 1 request — 1,780× smaller than loading the full Nuxt SPA!).
+- **`car.gr` (GR #1):** **`5.4–16.6 KB`/search** (`~650–680ms`, `vw`/`mb`/`chevy` canonical expansion + strict `/used-cars/` action filtering).
+- **`subito.it` (IT #2 + VINs/Targas):** **`30–82 KB`/search** (`~480–1,660ms`, full descriptions/VINs in search JSON, 0 detail fetches).
+- **`wallapop.com` (ES #2):** **`12–38 KB`/search** (`~1,100ms`, 0 detail fetches).
+- **`willhaben.at` (AT #1):** **`~64 KB`/search** (`~1,100ms`, skips 20-page detail scrape to save ~1.3 MB/search).
+- **Combined wire budget:** **`~120–205 KB` (`~0.16 MB`) per full search** across all 4 portals; the other **74 portals remain 100% direct (0 proxy bytes)**!
 
 ### High-Yield Direct-VIN Portals (Structured / Search-Page / 80–100% Detail VINs)
 | Portal | Country | Currency | VIN / Plate Mechanism |

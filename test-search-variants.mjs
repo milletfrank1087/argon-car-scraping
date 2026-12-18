@@ -17,6 +17,9 @@ import {
   deduplicateListings,
   getFxRate,
   PORTAL_CATALOG,
+  RESIDENTIAL_PROXY_PORTALS,
+  getActivePortalCatalog,
+  parseResidentialProxyConfig,
   EU27_COUNTRY_CODES,
   isEu27Listing,
   normalizeEuCountryCode,
@@ -835,7 +838,36 @@ test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all
     'dasweltauto.sk',
   ]);
   const tasks = getActiveMarketplaceTasks('bmw i8');
-  assert.equal(tasks.length, PORTAL_CATALOG.length);
+  assert.equal(tasks.length, getActivePortalCatalog().length);
+});
+
+test('RESIDENTIAL_PROXY_PORTALS dynamically expands active catalog from 74 to 78 when RESIDENTIAL_PROXY_URL is set', () => {
+  const prev = process.env.RESIDENTIAL_PROXY_URL;
+  try {
+    delete process.env.RESIDENTIAL_PROXY_URL;
+    assert.equal(parseResidentialProxyConfig(), null);
+    assert.equal(getActivePortalCatalog().length, 74);
+    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 74);
+
+    assert.equal(parseResidentialProxyConfig('invalid-url'), null);
+    const parsed = parseResidentialProxyConfig('http://u1:p1_country-gr@proxy.example.com:12321');
+    assert.equal(parsed?.host, 'proxy.example.com');
+    assert.equal(parsed?.port, '12321');
+    assert.equal(parsed?.username, 'u1');
+
+    process.env.RESIDENTIAL_PROXY_URL = 'http://u1:p1@proxy.example.com:12321';
+    const active = getActivePortalCatalog();
+    assert.equal(active.length, 78);
+    assert.equal(active[0].id, 'car.gr');
+    for (const id of ['car.gr', 'willhaben.at', 'subito.it', 'wallapop.com']) {
+      assert.ok(active.some((p) => p.id === id), `Expected proxied portal ${id}`);
+    }
+    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 78);
+    assert.equal(RESIDENTIAL_PROXY_PORTALS.length, 4);
+  } finally {
+    if (prev === undefined) delete process.env.RESIDENTIAL_PROXY_URL;
+    else process.env.RESIDENTIAL_PROXY_URL = prev;
+  }
 });
 
 test('isEu27Listing strictly blocks UK, Switzerland, Norway, US and non-EU hosts', () => {
