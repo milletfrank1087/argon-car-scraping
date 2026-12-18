@@ -781,8 +781,8 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all 27 Member States (76 total, zero UK/CH/NO)', () => {
-  assert.equal(PORTAL_CATALOG.length, 76);
+test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all 27 Member States (74 total, zero UK/CH/NO)', () => {
+  assert.equal(PORTAL_CATALOG.length, 74);
   const coveredCountries = new Set(PORTAL_CATALOG.map((p) => p.country).filter((c) => c !== 'EU'));
   for (const cc of EU27_COUNTRY_CODES) {
     assert.ok(coveredCountries.has(cc), `EU-27 Member State missing direct portal coverage: ${cc}`);
@@ -813,9 +813,9 @@ test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all
     ['cars.bg', 'BG'],
     ['index.hr', 'HR'],
     ['auti.hr', 'HR'],
-    ['wallapop.com', 'ES'],
     ['vroom.be', 'BE'],
-    ['subito.it', 'IT'],
+    ['automobile.it', 'IT'],
+    ['coches.com', 'ES'],
   ]) {
     assert.ok(PORTAL_CATALOG.some((p) => p.id === id && p.country === country), `Missing live ${country} portal: ${id}`);
   }

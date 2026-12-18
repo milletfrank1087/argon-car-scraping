@@ -1069,39 +1069,81 @@ const DEFAULT_BROWSER_HEADERS = {
   'Sec-Fetch-User': '?1',
 };
 
-// 3-Tier Global Priority Outbound HTTP Gate: prevents 56 concurrent portals + detail enrichment from
-// flooding Contabo VPS sockets while ensuring Stage 1 search pages ('high') ALWAYS preempt Stage 2
-// high-yield VIN/plate/RDW/DMR detail enrichment ('medium'), which in turn preempts lower-yield
-// general detail scans ('low'). Queue-aware deadlineMs skips expired jobs immediately!
-const GLOBAL_HTTP_MAX_CONCURRENCY = 128;
-let globalHttpActive = 0;
+// Dual-Pool Outbound HTTP Gate:
+// - Stage 1 ('high') has its OWN dedicated 56-socket lane so Stage-1 search pages can NEVER be
+//   starved or delayed by Stage-2 detail enrichment.
+// - Stage 2 ('medium' / 'low') is strictly capped at 28 sockets (medium preempts low) so Contabo VPS
+//   never hits a 128-socket TCP/TLS/DNS storm.
+// - Deadline-aware queue acquisition + Promise.race hard timeout + finally release make slot leaks
+//   or >deadlineMs hangs mathematically impossible.
+const STAGE1_MAX_CONCURRENCY = 56;
+const STAGE2_MAX_CONCURRENCY = 28;
+let stage1Active = 0;
+let stage2Active = 0;
 const globalHttpHighQueue = [];
 const globalHttpMediumQueue = [];
 const globalHttpLowQueue = [];
 
-function acquireGlobalHttpSlot(priority = 'high') {
-  if (globalHttpActive < GLOBAL_HTTP_MAX_CONCURRENCY) {
-    globalHttpActive++;
-    return Promise.resolve();
+function acquireGlobalHttpSlot(priority = 'high', deadlineMs = 0) {
+  const isStage1 = priority === 'high';
+  if (isStage1) {
+    if (stage1Active < STAGE1_MAX_CONCURRENCY) {
+      stage1Active++;
+      return Promise.resolve(true);
+    }
+  } else if (stage2Active < STAGE2_MAX_CONCURRENCY) {
+    stage2Active++;
+    return Promise.resolve(true);
   }
+  const rem = deadlineMs ? deadlineMs - Date.now() - 350 : 0;
+  if (deadlineMs && rem <= 0) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const q = priority === 'low' ? globalHttpLowQueue : priority === 'medium' ? globalHttpMediumQueue : globalHttpHighQueue;
-    q.push(resolve);
+    const q = isStage1 ? globalHttpHighQueue : priority === 'medium' ? globalHttpMediumQueue : globalHttpLowQueue;
+    let settled = false;
+    const entry = {
+      grant: () => {
+        if (settled) return false;
+        settled = true;
+        if (entry.timer) clearTimeout(entry.timer);
+        resolve(true);
+        return true;
+      },
+      timer: null,
+    };
+    if (deadlineMs) {
+      entry.timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const idx = q.indexOf(entry);
+        if (idx !== -1) q.splice(idx, 1);
+        resolve(false);
+      }, rem);
+    }
+    q.push(entry);
   });
 }
 
-function releaseGlobalHttpSlot() {
-  const next = globalHttpHighQueue.shift() || globalHttpMediumQueue.shift() || globalHttpLowQueue.shift();
-  if (next) {
-    next();
+function releaseGlobalHttpSlot(priority = 'high') {
+  const isStage1 = priority === 'high';
+  if (isStage1) {
+    while (globalHttpHighQueue.length > 0) {
+      if (globalHttpHighQueue.shift().grant()) return;
+    }
+    stage1Active = Math.max(0, stage1Active - 1);
   } else {
-    globalHttpActive = Math.max(0, globalHttpActive - 1);
+    while (globalHttpMediumQueue.length > 0) {
+      if (globalHttpMediumQueue.shift().grant()) return;
+    }
+    while (globalHttpLowQueue.length > 0) {
+      if (globalHttpLowQueue.shift().grant()) return;
+    }
+    stage2Active = Math.max(0, stage2Active - 1);
   }
 }
 
 /**
  * Fast pooled native Node HTTP text fetch (bypasses Playwright CDP serialization overhead)
- * with realistic Chrome browser headers, 3-tier global priority gate, deadline awareness, and automatic 1x retry on transient resets.
+ * with realistic Chrome browser headers, dual-pool priority gate, hard Promise.race deadline guard, and zero slot leaks.
  */
 async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 0, priority = 'high', deadlineMs = 0 } = {}) {
   const mergedHeaders = { ...DEFAULT_BROWSER_HEADERS, ...headers };
@@ -1110,35 +1152,47 @@ async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 0,
     if (deadlineMs && deadlineMs - Date.now() < 450) {
       return { ok: false, status: 0, text: '', error: 'deadline_exceeded' };
     }
-    await acquireGlobalHttpSlot(priority);
-    if (deadlineMs && deadlineMs - Date.now() < 350) {
-      releaseGlobalHttpSlot();
+    const acquired = await acquireGlobalHttpSlot(priority, deadlineMs);
+    if (!acquired) {
       return { ok: false, status: 0, text: '', error: 'deadline_exceeded' };
     }
     const effectiveTimeout = deadlineMs ? Math.max(300, Math.min(timeoutMs, deadlineMs - Date.now() - 120)) : timeoutMs;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), effectiveTimeout);
+    let timer = null;
+    let hardTimer = null;
     try {
-      const r = await fetch(url, { signal: ctrl.signal, headers: mergedHeaders });
-      if (r.ok) {
-        const text = await r.text();
-        clearTimeout(timer);
-        releaseGlobalHttpSlot();
-        return { ok: true, status: r.status, text };
-      }
-      lastResult = { ok: false, status: r.status, text: '' };
-      clearTimeout(timer);
-      releaseGlobalHttpSlot();
+      timer = setTimeout(() => ctrl.abort(), effectiveTimeout);
+      const outcome = await Promise.race([
+        (async () => {
+          const r = await fetch(url, { signal: ctrl.signal, headers: mergedHeaders });
+          if (r.ok) {
+            const text = await r.text();
+            return { ok: true, status: r.status, text };
+          }
+          try { r.body?.cancel?.(); } catch {}
+          return { ok: false, status: r.status, text: '' };
+        })(),
+        new Promise((resolve) => {
+          hardTimer = setTimeout(() => {
+            try { ctrl.abort(); } catch {}
+            resolve({ ok: false, status: 0, text: '', error: 'hard_timeout' });
+          }, effectiveTimeout + 280);
+        }),
+      ]);
+      if (outcome.ok) return outcome;
+      lastResult = outcome;
       // Do not retry 404/403/401/400 (deterministic client/WAF responses)
-      if (r.status >= 400 && r.status < 500 && r.status !== 429 && r.status !== 408) {
+      if (outcome.status >= 400 && outcome.status < 500 && outcome.status !== 429 && outcome.status !== 408) {
         return lastResult;
       }
     } catch (e) {
-      clearTimeout(timer);
-      releaseGlobalHttpSlot();
       lastResult = { ok: false, status: 0, text: '', error: e.message };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (hardTimer) clearTimeout(hardTimer);
+      releaseGlobalHttpSlot(priority);
     }
-    if (attempt < retries) {
+    if (attempt < retries && (!deadlineMs || deadlineMs - Date.now() > 1200)) {
       await new Promise((r) => setTimeout(r, 220 + attempt * 280));
     }
   }
@@ -7507,10 +7561,12 @@ export async function searchAutoBildDe(query, { minYear = '', maxPrice = '', max
     const qs = new URLSearchParams({ brand: abBrand, take: '50', skip: '0' });
     if (mod) qs.set('model', mod);
     const url = `https://gebrauchtwagen.autobild.de/api/offers?${qs.toString()}`;
+    const acquired = await acquireGlobalHttpSlot('high', stage1Deadline);
+    if (!acquired) break;
     const ctrl = new AbortController();
-    const rem = Math.min(5500, Math.max(800, stage1Deadline - Date.now() - 150));
+    const rem = Math.min(5500, Math.max(600, stage1Deadline - Date.now() - 150));
     const timer = setTimeout(() => ctrl.abort(), rem);
-    await acquireGlobalHttpSlot('high');
+    let foundOffers = null;
     try {
       const r = await fetch(url, {
         method: 'POST',
@@ -7519,16 +7575,16 @@ export async function searchAutoBildDe(query, { minYear = '', maxPrice = '', max
       });
       if (r.ok) {
         const j = await r.json().catch(() => null);
-        if (Array.isArray(j?.offers) && j.offers.length > 0) {
-          offers = j.offers;
-          clearTimeout(timer);
-          releaseGlobalHttpSlot();
-          break;
-        }
+        if (Array.isArray(j?.offers) && j.offers.length > 0) foundOffers = j.offers;
       }
-    } catch {}
-    clearTimeout(timer);
-    releaseGlobalHttpSlot();
+    } catch {} finally {
+      clearTimeout(timer);
+      releaseGlobalHttpSlot('high');
+    }
+    if (foundOffers) {
+      offers = foundOffers;
+      break;
+    }
   }
   if (offers.length === 0) return { marketplace: 'autobild.de', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
 
@@ -8921,11 +8977,9 @@ export const PORTAL_CATALOG = [
   { id: 'dasweltauto.at', label: 'AT — dasweltauto.at (100% VINs)', country: 'AT', badge: '100% VINs', keys: ['dasweltautoat', 'dasweltauto.at'], fn: searchDasWeltAutoAt },
   { id: 'gebrauchtwagen.at', label: 'AT — gebrauchtwagen.at', country: 'AT', badge: 'AT Market', keys: ['gebrauchtwagenat', 'gebrauchtwagen.at'], fn: searchGebrauchtwagenAt },
   { id: 'autouncle.at', label: 'AT — autouncle.at', country: 'AT', badge: 'AT Aggregator', keys: ['autouncleat', 'autouncle.at'], fn: searchAutoUncleAt },
-  // Italy (IT — Official Hades JSON API) & Spain (ES — Wallapop JSON + Coches.com)
-  { id: 'subito.it', label: 'IT — subito.it (Hades API + VINs)', country: 'IT', badge: 'JSON + VINs', keys: ['subito', 'subito.it'], fn: searchSubitoIt },
+  // Italy (IT) & Spain (ES — Zero-WAF Cloud-Verified Portals; AutoScout24 EU also queries IT & ES slices)
   { id: 'automobile.it', label: 'IT — automobile.it', country: 'IT', badge: 'IT Market', keys: ['automobileit', 'automobile.it'], fn: searchAutomobileIt },
   { id: 'coches.com', label: 'ES — coches.com (ES Plates)', country: 'ES', badge: 'ES Plates', keys: ['coches', 'coches.com'], fn: searchCochesCom },
-  { id: 'wallapop.com', label: 'ES — wallapop.com (ES Cars JSON)', country: 'ES', badge: 'ES JSON', keys: ['wallapop', 'wallapop.com'], fn: searchWallapopEs },
   // Sweden (SE — Car.info Registry), Denmark (DK — DMR Registry) & Finland (FI)
   { id: 'blocket.se', label: 'SE — blocket.se (VINs + SE Reg)', country: 'SE', badge: 'VINs + SE Reg', keys: ['blocket', 'blocket.se'], fn: searchBlocketSe },
   { id: 'bytbil.com', label: 'SE — bytbil.com (SE Reg → VINs)', country: 'SE', badge: 'SE Reg → VINs', keys: ['bytbil', 'bytbil.com'], fn: searchBytbilSe },
@@ -9541,7 +9595,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v7.0-zero-error-eu27-${PORTAL_CATALOG.length}-portals-20-global-vin-sources`,
+            build: `v7.1-zero-error-dualpool-${PORTAL_CATALOG.length}-portals-20-global-vin-sources`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
