@@ -1737,12 +1737,16 @@ function buildStickyProxyCredentials(cfg) {
 
 export function getResidentialProxyStatus() {
   const cfg = parseResidentialProxyConfig();
+  const diag =
+    cfg && proxySessionDiagnostic.startsWith('disabled')
+      ? `ready-lazy (0KB until first search via ${cfg.host}:${cfg.port})`
+      : proxySessionDiagnostic;
   return {
     enabled: Boolean(cfg),
     endpoint: cfg ? `${cfg.host}:${cfg.port}` : null,
     active: Boolean(proxyPage && !proxyPage.isClosed()),
     carGrOriginReady: proxyCarGrOriginReady,
-    diagnostic: proxySessionDiagnostic,
+    diagnostic: diag,
     idleAutoSleepMinutes: Math.round(PROXY_IDLE_SLEEP_MS / 60000),
     bootCount: proxyBandwidthStats.bootCount,
     sessionRotations: proxyBandwidthStats.sessionRotations,
@@ -1794,20 +1798,31 @@ async function ensureResidentialProxyPage(forceRotate = false) {
   if (proxyPage && !proxyPage.isClosed() && !forceRotate) {
     return proxyPage;
   }
-  if (proxyInitPromise && !forceRotate) {
+  // Serialize ALL concurrent boot/rotate calls so parallel portals never launch duplicate browsers or kill each other!
+  if (proxyInitPromise) {
     return proxyInitPromise;
   }
-  if (forceRotate && Date.now() - proxyLastRotationAt < 8000 && proxyPage && !proxyPage.isClosed()) {
+  if (forceRotate && Date.now() - proxyLastRotationAt < 12000 && proxyPage && !proxyPage.isClosed()) {
     return proxyPage;
   }
 
   proxyInitPromise = (async () => {
     const t0 = Date.now();
+    // Keep any previous browser alive briefly so in-flight requests on sibling portals finish undisturbed!
+    const retiringBrowser = proxyBrowser;
     if (forceRotate) {
       proxyLastRotationAt = Date.now();
       proxyBandwidthStats.sessionRotations += 1;
+    } else if (retiringBrowser) {
+      await closeResidentialProxyBrowser('reinit');
     }
-    await closeResidentialProxyBrowser(forceRotate ? 'session-rotate' : 'reinit');
+    const scheduleRetireOld = (oldB) => {
+      if (!oldB || oldB === proxyBrowser) return;
+      const t = setTimeout(async () => {
+        try { await oldB.close(); } catch {}
+      }, 6500);
+      if (t.unref) t.unref();
+    };
 
     const launchArgs = [
       '--no-sandbox',
@@ -1939,6 +1954,7 @@ async function ensureResidentialProxyPage(forceRotate = false) {
       }
 
       if (bootStatus === 200) {
+        const oldB = proxyBrowser;
         proxyBrowser = launched;
         proxyContext = ctx;
         proxyPage = page;
@@ -1948,6 +1964,7 @@ async function ensureResidentialProxyPage(forceRotate = false) {
         proxyBandwidthStats.lastError = null;
         proxySessionDiagnostic = `ok (${launchedKind} Chrome/${ver} via ${cfg.host}:${cfg.port}, boot=${Date.now() - t0}ms)`;
         console.log(`[ResidentialProxy] Ultra-lean Chrome/${ver} ready in ${Date.now() - t0}ms (0.7KB /robots.txt via ${cfg.host}:${cfg.port})`);
+        scheduleRetireOld(oldB);
         return proxyPage;
       }
 
@@ -1962,6 +1979,7 @@ async function ensureResidentialProxyPage(forceRotate = false) {
       try {
         await page.goto('about:blank', { timeout: 3000 });
       } catch {}
+      const oldB = proxyBrowser;
       proxyBrowser = launched;
       proxyContext = ctx;
       proxyPage = page;
@@ -1971,6 +1989,7 @@ async function ensureResidentialProxyPage(forceRotate = false) {
       proxyBandwidthStats.lastError = `car.gr boot HTTP ${bootStatus || 'ERR'}${lastBootErr ? ` (${lastBootErr})` : ''}`;
       proxySessionDiagnostic = `degraded (${proxyBandwidthStats.lastError}, about:blank ready)`;
       console.warn(`[ResidentialProxy] ${proxySessionDiagnostic}`);
+      scheduleRetireOld(oldB);
       return proxyPage;
     }
     return null;
@@ -2024,9 +2043,9 @@ async function proxyFetchViaBrowser(url, { method = 'GET', headers = {}, body = 
   if (!page) return { ok: false, status: 0, text: '', json: null, error: 'proxy-unavailable' };
   let res = await execOnce(page);
 
-  // Single clean sticky-session rotation on burned/dropped residential peer (403/407/410/429/502/network fail)
+  // Single clean sticky-session rotation on burned/dropped residential peer (atomic swap — never aborts sibling in-flight portals!)
   const retryable = !res.ok && (res.status === 0 || res.status === 403 || res.status === 407 || res.status === 410 || res.status === 429 || res.status === 502 || res.status === 503);
-  if (retryable && Date.now() - proxyLastRotationAt >= 8000) {
+  if (retryable && Date.now() - proxyLastRotationAt >= 12000) {
     page = await ensureResidentialProxyPage(true);
     if (page) {
       res = await execOnce(page);
