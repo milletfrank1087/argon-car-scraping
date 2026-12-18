@@ -432,7 +432,7 @@ export function auditStatutoryCliffsAndVinMy({
       detail:
         regYear <= 2013
           ? `For ${regYear} vehicles, ICISnet classifies Euro 5a (chars A–E, cut-off ≤31/12/2012 → Κωδ. 1015: +200% ΤΤ + €1,000 Περιβαλλοντικό Τέλος) vs Euro 5b (chars F, G, J, K → Κωδ. 1014: +100% ΤΤ + €1,000) vs early Euro 6a (char N → Κωδ. 1004: +200%, €0 fee) strictly by the EU Type-Approval character in CoC #48 / Registration V.9.`
-          : `For ${regYear} Euro 6 vehicles, ICISnet assigns Κωδ. 1003 (+100% for early Euro 6b chars Q, T), Κωδ. 1002 (+50% for Euro 6b/c chars W, BA, ZA, ZD, AA, ZG, ZJ), or Κωδ. 1001 (0% surcharge for Euro 6c/6d-TEMP chars AD, AG, BG, CG, DG, AJ, AM, AP, EA, EB, EC) strictly by the character in CoC #48 / Registration V.9.`,
+          : `For ${regYear} Euro 6 vehicles, ICISnet assigns Κωδ. 1003 (+100% for early Euro 6b chars Q, T), Κωδ. 1002 (+50% for Euro 6b/c chars W, BA, ZA, ZD, AA, ZG, ZJ), or Κωδ. 1001 (0% surcharge for Euro 6c/6d-TEMP/6d/6e/6e-bis chars AD, AG, BG, CG, DG, AJ, AM, AP, AQ, AR, EA, EB, EC, ED, EE) strictly by the character in CoC #48 / Registration V.9.`,
     });
   }
 

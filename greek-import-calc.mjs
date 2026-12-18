@@ -418,6 +418,8 @@ export function roadTaxForHistoric(cc = 1998, ageYears = 32, isMotorcycle = fals
 
 export const COUNTRY_CONFIG = {
   GR: { name: 'Greece', vat: 0.24, shipping: 0, eu: true },
+  CY: { name: 'Cyprus (RHD EU-27)', vat: 0.19, shipping: 950, eu: true },
+  MT: { name: 'Malta (RHD EU-27)', vat: 0.18, shipping: 1600, eu: true },
   BG: { name: 'Bulgaria', vat: 0.20, shipping: 600, eu: true },
   IT: { name: 'Italy', vat: 0.22, shipping: 700, eu: true },
   RO: { name: 'Romania', vat: 0.21, shipping: 750, eu: true },
@@ -860,10 +862,10 @@ function runSingleStatutoryScenario({
     // Euro Standard Surcharge (Άρθρο 136 §5, Ε.2125/2020 Παράρτημα ΙΙΙ) & Environmental Levy (ν. 4710/2020 Άρθρο 5 + Ε.2020/2022)
     const charCode = euroCharacter ? String(euroCharacter).trim().toUpperCase() : '';
     const postEnvLevyLaw = String(clearanceIso) >= '2020-08-01';
-    if (charCode && /^(AD|AG|BG|CG|DG|AJ|AM|AP|EA|EB|EC)$/.test(charCode)) {
+    if (charCode && /^(AD|AG|BG|CG|DG|AJ|AM|AP|AQ|AR|EA|EB|EC|ED|EE)$/.test(charCode)) {
       euroSurcharge = 0;
       envLevyFull = 0;
-      euroLabel = `Euro 6c / 6d-TEMP / 6d / 6e (CoC #48 Char ${charCode}, Κωδ. 1001: 0% surcharge)`;
+      euroLabel = `Euro 6c / 6d-TEMP / 6d / 6e / 6e-bis (CoC #48 Char ${charCode}, Κωδ. 1001: 0% surcharge)`;
     } else if (charCode && /^(W|BA|ZA|ZD|AA|ZG|ZJ)$/.test(charCode)) {
       euroSurcharge = 0.50;
       envLevyFull = 0;
@@ -1005,9 +1007,13 @@ function runSingleStatutoryScenario({
   // ============================================================================
   // VAT & CUSTOMS DUTY REGIME (Intra-EU Margin Scheme vs New Transport <6,000km vs Non-EU CIF)
   // ============================================================================
+  // Statutory EU VAT Directive 2006/112/EC Art. 2(2)(b) & Greek VAT Code ν. 5144/2024 Άρθρο 11 §4:
+  // A land motor vehicle is a "New Means of Transport" (ΚΜΜ, owing 24% Greek VAT) if EITHER:
+  //   (a) ≤ 6 months since first registration, OR
+  //   (b) ≤ 6,000 km driven — REGARDLESS of vehicle age (except Historic ≥30y TARIC 97.05).
   const isNewTransport =
     vatRegime === 'new_transport' ||
-    (vatRegime === 'auto' && (ageMonths < 6 || (effectiveKm < 6000 && ageMonths < 36)));
+    (vatRegime === 'auto' && !isHistoric30 && (ageMonths <= 6 || (effectiveKm > 0 && effectiveKm <= 6000)));
 
   let vatEur = 0;
   let foreignVatCreditEur = 0;

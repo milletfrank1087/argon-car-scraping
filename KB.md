@@ -1,7 +1,7 @@
 # Argon EU-27 Car Sourcing, Public VIN Intelligence & Greek Import Customs — Knowledge Base
 
 **Last Updated:** `2026-12-17`
-**Build:** `v6.3-eu27-56-portals-live-uncached`
+**Build:** `v6.4-eu27-56-portals-priority-budgeted`
 **Statutory Framework:** `ν. 5222/2025 Άρθ. 135–158 • ν. 5313/2026 Άρθ. 10–11 • ΑΑΔΕ Α.1203/2019–Α.1019/2026 • Ε.2036 & Ε.2039/2026 • ν. 5177/2025`
 
 ## 1. Mission & Core Philosophy
@@ -16,7 +16,7 @@ Argon is an end-to-end **EU-27 vehicle discovery, automated public VIN intellige
 
 ## 2. Active EU-27 Portal Matrix (56 Strictly EU-27 Live Portals — Zero Fallbacks)
 
-All 56 portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` (zero listing/detail/VIN/registry/OSINT caches, strict `Cache-Control: no-store` headers + `&_ts=` cache-busting so every search is 100% fresh; 80%-slimmer compact listing payloads, ~180B progress ticks for empty portals, 1.8s throttled `partialPayload` snapshots, 15s per-portal timeout, 19s server SSE deadline, 38s client watchdog; zero static snapshots or disguised fallback clones):
+All 56 portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` with a **Global Priority Outbound HTTP Gate** (54 concurrent slots; Stage 1 search pages preempt Stage 2 detail enrichment) and **per-portal `deadlineMs` time-budgeted detail enrichment** (stops detail scanning cleanly before the 15s hard timeout so zero portals lose Stage 1 listings; zero listing/detail/VIN/registry/OSINT caches, strict `Cache-Control: no-store` headers + `&_ts=` cache-busting; 80%-slimmer compact listing payloads, ~180B progress ticks for empty portals, 1.8s throttled `partialPayload` snapshots, 19s server SSE deadline, 38s client watchdog; zero static snapshots or disguised fallback clones):
 
 ### High-Yield Direct-VIN Portals (Structured / Search-Page / 80–100% Detail VINs)
 | Portal | Country | Currency | VIN / Plate Mechanism |

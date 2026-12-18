@@ -3779,21 +3779,31 @@
                   <option value="IT">IT — Italy (€700)</option>
                   <option value="NL">NL — Netherlands (€1,500)</option>
                   <option value="BE">BE — Belgium (€1,400)</option>
-                  <option value="CZ">CZ — Czechia (€1,100)</option>
-                  <option value="PL">PL — Poland (€1,200)</option>
-                  <option value="RO">RO — Romania (€750)</option>
-                  <option value="BG">BG — Bulgaria (€600)</option>
-                  <option value="SK">SK — Slovakia (€1,000)</option>
+                  <option value="LU">LU — Luxembourg (€1,400)</option>
+                  <option value="FR">FR — France (€1,500)</option>
                   <option value="ES">ES — Spain (€1,700)</option>
                   <option value="PT">PT — Portugal (€2,000)</option>
-                  <option value="FR">FR — France (€1,500)</option>
+                  <option value="CZ">CZ — Czechia (€1,100)</option>
+                  <option value="SK">SK — Slovakia (€1,000)</option>
+                  <option value="PL">PL — Poland (€1,200)</option>
+                  <option value="HU">HU — Hungary (€900)</option>
+                  <option value="RO">RO — Romania (€750)</option>
+                  <option value="BG">BG — Bulgaria (€600)</option>
+                  <option value="HR">HR — Croatia (€800)</option>
+                  <option value="SI">SI — Slovenia (€900)</option>
                   <option value="SE">SE — Sweden (€1,800)</option>
+                  <option value="DK">DK — Denmark (€1,500)</option>
+                  <option value="FI">FI — Finland (€2,000)</option>
+                  <option value="EE">EE — Estonia (€1,900)</option>
+                  <option value="LV">LV — Latvia (€1,800)</option>
+                  <option value="LT">LT — Lithuania (€1,600)</option>
+                  <option value="IE">IE — Ireland RHD (€2,200)</option>
+                  <option value="CY">CY — Cyprus RHD (€950)</option>
+                  <option value="MT">MT — Malta RHD (€1,600)</option>
                   <option value="CH">CH — Switzerland (Non-EU)</option>
                   <option value="UK">UK — United Kingdom (Non-EU)</option>
                   <option value="NO">NO — Norway (Non-EU)</option>
                   <option value="US">US — United States (Non-EU)</option>
-                  <option value="JP">JP — Japan (Non-EU)</option>
-                  <option value="AE">AE — UAE / Dubai (Non-EU)</option>
                 </select>
               </div>
               <div class="control-group">
@@ -5424,6 +5434,8 @@
         priceEur: document.getElementById('calcPrice').value,
         country: document.getElementById('calcCountry').value,
         registration: document.getElementById('calcReg').value,
+        registrationFullDate: activeIt.registrationFullDate || '',
+        crashed: activeIt.crashed || activeIt.damaged ? '1' : '',
         year: (document.getElementById('calcReg').value.match(/\b(19\d\d|20\d\d)\b/) || [2018])[0],
         mileageKm: document.getElementById('calcKm').value,
         cc: document.getElementById('calcCc').value,
@@ -5891,7 +5903,9 @@
       document.getElementById('calcBody').value = gi.body || 'sedan';
       document.getElementById('calcSeats').value = gi.seats || 5;
       document.getElementById('calcGvw').value = gi.gvwKg || 2000;
-      document.getElementById('calcVatRegime').value = item.vatDeductible ? 'eu_vat_invoice' : item.marginScheme ? 'margin_scheme' : 'auto';
+      const isB2bBuyer = document.getElementById('buyerTaxModeSelect')?.value === 'b2b_netto';
+      document.getElementById('calcVatRegime').value =
+        isB2bBuyer && item.vatDeductible ? 'eu_net_b2b' : item.marginScheme ? 'margin_scheme' : 'auto';
       document.getElementById('calcListPrice').value = item.decodedVin?.listPriceEur || '';
       const grRetEl2 = document.getElementById('calcGreekRetail');
       if (grRetEl2) grRetEl2.value = '';

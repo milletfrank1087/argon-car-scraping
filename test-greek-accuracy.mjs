@@ -317,6 +317,21 @@ addTest('T99', '12. Extreme Statutory Regimes (Campervan, Ambulance, Converted V
 const salvageM3 = calc.calculateGreekImport({ title: 'BMW M3 Competition G80 Unfallwagen Motorschaden Salvage', year: 2022, registration: '06/2022', mileageKm: 28000, priceEur: 42000, vin: 'WBS41AY000F100001' }, '', { clearanceDate: '2026-06-15' });
 addTest('T100', '12. Extreme Statutory Regimes (Campervan, Ambulance, Converted Van, Bus, Moto, Taxi, ΑμεΑ, Salvage)', '2022 BMW M3 Unfallwagen Salvage (Α.1203/2019 Art. 4: 0% Crash Discount → Full Undamaged ΛΤΠΦ €82,798 Lock)', salvageM3.baseListPriceEur + (salvageM3.isSalvageOrDamaged ? 1 : 0), 82798 + 1, 'ν. 5222/2025 Άρθρο 142 & Α.1203/2019 Άρθρο 4');
 
+// GROUP 13: 2026 Statutory Compliance Updates (ν. 5144/2024 ΚΜΜ ≤6,000km Any Age, Euro 6e-bis ED, EU-27 Completeness, Dec 2026 PHEV Sunset Cliff)
+const lowKm4Yr = calc.calculateGreekImport({ title: 'Ferrari 296 GTB', year: 2022, registration: '06/2022', mileageKm: 3800, priceEur: 250000, country: 'DE', fuelType: 'plugin_hybrid', cc: 2992, co2: 149 }, '', { clearanceDate: '2026-12-18', extrasEur: 0 });
+addTest('T101', '13. 2026 Statutory Compliance Updates', 'ν. 5144/2024 Art. 11 §4 New Means of Transport: 4-yr-old car with 3,800 km (≤6,000 km) still triggers 24% Greek VAT', lowKm4Yr.vatEur > 0 ? 1 : 0, 1, 'ν. 5144/2024 Άρθρο 11 §4 & EU Dir. 2006/112/EC');
+
+const euro6eBis = calc.calculateGreekImport({ title: 'VW Golf GTI 2.0 TSI', year: 2026, registration: '03/2026', mileageKm: 9000, priceEur: 36000, country: 'DE', cc: 1984, co2: 162, fuelType: 'petrol' }, '', { clearanceDate: '2026-12-18', euroCharacter: 'ED', extrasEur: 0 });
+addTest('T102', '13. 2026 Statutory Compliance Updates', 'Reg. (EU) 2023/443 Euro 6e-bis CoC #48 Char ED → Κωδ. 1001 (0% Euro surcharge)', euro6eBis.scenarios.mid.euroSurchargePct, 0, 'Reg. (EU) 2023/443 & Ε.2125/2020');
+
+const EU27_ALL = ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE'];
+const eu27Present = EU27_ALL.filter((c) => calc.COUNTRY_CONFIG[c]?.eu === true).length;
+addTest('T103', '13. 2026 Statutory Compliance Updates', 'COUNTRY_CONFIG covers all 27 EU Member States (incl. CY & MT) with eu=true', eu27Present, 27, 'EU Customs Union (27 Member States)');
+
+const dec2026Phev = calc.calculateGreekImport({ title: 'BMW i8 Coupe', year: 2018, registration: '06/2018', mileageKm: 45000, priceEur: 62000, country: 'DE', fuelType: 'plugin_hybrid', cc: 1499, co2: 42 }, '', { clearanceDate: '2026-12-18' });
+const hasSunsetAlert = (dec2026Phev.statutoryCliffs?.alerts || []).some((a) => a.code === 'HYBRID_2027_SUNSET_CLIFF');
+addTest('T104', '13. 2026 Statutory Compliance Updates', 'Dec 2026 BMW i8 PHEV ≤50g emits ν. 5313/2026 Art. 10 Jan 1, 2027 2× Tax Sunset Warning', hasSunsetAlert ? 1 : 0, 1, 'ν. 5313/2026 Άρθρο 10 & Ε.2039/2026');
+
 const exactMatches = tests.filter((t) => Math.abs(t.diff) <= 0.01).length;
 const meanAbsError = +(tests.reduce((s, t) => s + Math.abs(t.diff), 0) / tests.length).toFixed(2);
 const meanPctError = +(tests.reduce((s, t) => s + t.pct, 0) / tests.length).toFixed(4);

@@ -1066,14 +1066,42 @@ const DEFAULT_BROWSER_HEADERS = {
   'Sec-Fetch-User': '?1',
 };
 
+// Global Priority Outbound HTTP Gate: prevents 56 concurrent portals + detail enrichment from
+// flooding Contabo VPS with 300+ simultaneous TLS handshakes. Stage 1 search pages ('high')
+// ALWAYS preempt Stage 2 detail enrichment ('low') so search results arrive in 1-4s cleanly.
+const GLOBAL_HTTP_MAX_CONCURRENCY = 54;
+let globalHttpActive = 0;
+const globalHttpHighQueue = [];
+const globalHttpLowQueue = [];
+
+function acquireGlobalHttpSlot(priority = 'high') {
+  if (globalHttpActive < GLOBAL_HTTP_MAX_CONCURRENCY) {
+    globalHttpActive++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    (priority === 'low' ? globalHttpLowQueue : globalHttpHighQueue).push(resolve);
+  });
+}
+
+function releaseGlobalHttpSlot() {
+  const next = globalHttpHighQueue.shift() || globalHttpLowQueue.shift();
+  if (next) {
+    next();
+  } else {
+    globalHttpActive = Math.max(0, globalHttpActive - 1);
+  }
+}
+
 /**
  * Fast pooled native Node HTTP text fetch (bypasses Playwright CDP serialization overhead)
- * with realistic Chrome browser headers and automatic 1x retry on transient TCP/TLS/5xx resets.
+ * with realistic Chrome browser headers, global priority concurrency gate, and automatic 1x retry on transient resets.
  */
-async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 1 } = {}) {
+async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 1, priority = 'high' } = {}) {
   const mergedHeaders = { ...DEFAULT_BROWSER_HEADERS, ...headers };
   let lastResult = { ok: false, status: 0, text: '', error: 'fetch_failed' };
   for (let attempt = 0; attempt <= retries; attempt++) {
+    await acquireGlobalHttpSlot(priority);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -1081,16 +1109,19 @@ async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 1 
       if (r.ok) {
         const text = await r.text();
         clearTimeout(timer);
+        releaseGlobalHttpSlot();
         return { ok: true, status: r.status, text };
       }
       lastResult = { ok: false, status: r.status, text: '' };
       clearTimeout(timer);
+      releaseGlobalHttpSlot();
       // Do not retry 404/403/401/400 (deterministic client/WAF responses)
       if (r.status >= 400 && r.status < 500 && r.status !== 429 && r.status !== 408) {
         return lastResult;
       }
     } catch (e) {
       clearTimeout(timer);
+      releaseGlobalHttpSlot();
       lastResult = { ok: false, status: 0, text: '', error: e.message };
     }
     if (attempt < retries) {
@@ -1100,10 +1131,11 @@ async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 1 
   return lastResult;
 }
 
-async function fetchJsonFast(url, { timeoutMs = 4500, headers = {}, retries = 1 } = {}) {
+async function fetchJsonFast(url, { timeoutMs = 4500, headers = {}, retries = 1, priority = 'high' } = {}) {
   const res = await fetchTextFast(url, {
     timeoutMs,
     retries,
+    priority,
     headers: {
       Accept: 'application/json, text/plain, */*',
       'Sec-Fetch-Dest': 'empty',
@@ -1228,8 +1260,9 @@ function applyScannedDetailToItem(item, scanned) {
   }
 }
 
-async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { concurrency = 6, timeoutMs = 4200 } = {}) {
+async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { concurrency = 6, timeoutMs = 4200, deadlineMs = Date.now() + 9500 } = {}) {
   if (!Array.isArray(listings) || listings.length === 0) return;
+  if (deadlineMs - Date.now() < 600) return;
   const eligible = listings.filter((x) => x.url && /^https?:\/\//i.test(x.url));
   if (eligible.length === 0) return;
 
@@ -1255,9 +1288,12 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
     const fallbackUrls = [];
     const htmlByUrl = {};
 
-    // Fast pooled native Node HTTP fetch first (zero CDP IPC overhead!)
+    // Fast pooled native Node HTTP fetch first (priority='low' so Stage 1 search pages never starve,
+    // strictly time-budgeted by deadlineMs so enrichment NEVER triggers the 15s portal hard timeout!)
     await mapWithConcurrency(uncachedTargets, concurrency, async (item) => {
-      const res = await fetchTextFast(item.url, { timeoutMs, retries: 0 });
+      const rem = deadlineMs - Date.now();
+      if (rem < 650) return;
+      const res = await fetchTextFast(item.url, { timeoutMs: Math.min(timeoutMs, rem - 250), retries: 0, priority: 'low' });
       if (res.ok && res.text.length > 1500) {
         htmlByUrl[item.url] = res.text;
       } else if (res.status === 403 || res.status === 429) {
@@ -1265,8 +1301,8 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
       }
     });
 
-    // Optional fallback through warm Playwright page only if native fetch was blocked (403/429)
-    if (fallbackUrls.length > 0 && page && !page.isClosed()) {
+    // Optional fallback through warm Playwright page only if native fetch was blocked (403/429) and budget remains
+    if (fallbackUrls.length > 0 && deadlineMs - Date.now() > 1600 && page && !page.isClosed()) {
       try {
         const pwHtml = await page.evaluate(
           async ({ urls, tMs }) => {
@@ -1322,43 +1358,48 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
       }
     });
 
-    // Run external registry enrichments (NL RDW + BE Car-Pass + DK DMR VIN Unlock) in parallel batches
-    await Promise.all([
-      pendingRdw.length > 0
-        ? mapWithConcurrency(pendingRdw, 8, async ({ scanned, nlPlate }) => {
-            const rdw = await lookupDutchRdwByKenteken(nlPlate, { fastSearch: true });
-            if (rdw) {
-              if (rdw.registration) scanned.registration = rdw.registration;
-              if (rdw.registrationFullDate) scanned.registrationFullDate = rdw.registrationFullDate;
-              if (rdw.cc) scanned.cc = rdw.cc;
-              if (rdw.co2 != null && scanned.co2 == null) scanned.co2 = rdw.co2;
-              if (rdw.seats) scanned.seats = rdw.seats;
-              if (rdw.rdwCatalogPriceEur) scanned.rdwCatalogPriceEur = rdw.rdwCatalogPriceEur;
-              if (rdw.brutoBpmEur) scanned.brutoBpmEur = rdw.brutoBpmEur;
-              if (rdw.rdwNetPreTaxEur) scanned.rdwNetPreTaxEur = rdw.rdwNetPreTaxEur;
-            }
-          })
-        : Promise.resolve(),
-      pendingDkDmr.length > 0
-        ? mapWithConcurrency(pendingDkDmr.slice(0, 12), 6, async ({ scanned, dkPlate }) => {
-            const dmr = await lookupDanishDmrByVinOrPlate({ licensePlate: dkPlate, country: 'DK' });
-            if (dmr) {
-              if (dmr.vin && !scanned.vin) scanned.vin = dmr.vin;
-              if (dmr.firstRegDate && !scanned.registrationFullDate) scanned.registrationFullDate = dmr.firstRegDate;
-            }
-          })
-        : Promise.resolve(),
-      pendingCarPass.length > 0
-        ? mapWithConcurrency(pendingCarPass.slice(0, 12), 8, async ({ scanned, cpUrl }) => {
-            const cp = await lookupBelgianCarPass(cpUrl);
-            if (cp?.active) {
-              scanned.carPass = cp;
-              if (cp.co2 != null && scanned.co2 == null) scanned.co2 = cp.co2;
-              if (cp.registration && !scanned.registration) scanned.registration = cp.registration;
-            }
-          })
-        : Promise.resolve(),
-    ]);
+    // Run external registry enrichments (NL RDW + BE Car-Pass + DK DMR VIN Unlock) within remaining time budget
+    if (deadlineMs - Date.now() > 700) {
+      await Promise.all([
+        pendingRdw.length > 0
+          ? mapWithConcurrency(pendingRdw, 8, async ({ scanned, nlPlate }) => {
+              if (deadlineMs - Date.now() < 500) return;
+              const rdw = await lookupDutchRdwByKenteken(nlPlate, { fastSearch: true });
+              if (rdw) {
+                if (rdw.registration) scanned.registration = rdw.registration;
+                if (rdw.registrationFullDate) scanned.registrationFullDate = rdw.registrationFullDate;
+                if (rdw.cc) scanned.cc = rdw.cc;
+                if (rdw.co2 != null && scanned.co2 == null) scanned.co2 = rdw.co2;
+                if (rdw.seats) scanned.seats = rdw.seats;
+                if (rdw.rdwCatalogPriceEur) scanned.rdwCatalogPriceEur = rdw.rdwCatalogPriceEur;
+                if (rdw.brutoBpmEur) scanned.brutoBpmEur = rdw.brutoBpmEur;
+                if (rdw.rdwNetPreTaxEur) scanned.rdwNetPreTaxEur = rdw.rdwNetPreTaxEur;
+              }
+            })
+          : Promise.resolve(),
+        pendingDkDmr.length > 0
+          ? mapWithConcurrency(pendingDkDmr.slice(0, 12), 6, async ({ scanned, dkPlate }) => {
+              if (deadlineMs - Date.now() < 500) return;
+              const dmr = await lookupDanishDmrByVinOrPlate({ licensePlate: dkPlate, country: 'DK' });
+              if (dmr) {
+                if (dmr.vin && !scanned.vin) scanned.vin = dmr.vin;
+                if (dmr.firstRegDate && !scanned.registrationFullDate) scanned.registrationFullDate = dmr.firstRegDate;
+              }
+            })
+          : Promise.resolve(),
+        pendingCarPass.length > 0
+          ? mapWithConcurrency(pendingCarPass.slice(0, 12), 8, async ({ scanned, cpUrl }) => {
+              if (deadlineMs - Date.now() < 500) return;
+              const cp = await lookupBelgianCarPass(cpUrl);
+              if (cp?.active) {
+                scanned.carPass = cp;
+                if (cp.co2 != null && scanned.co2 == null) scanned.co2 = cp.co2;
+                if (cp.registration && !scanned.registration) scanned.registration = cp.registration;
+              }
+            })
+          : Promise.resolve(),
+      ]);
+    }
 
     for (const { item, scanned } of scannedByUrl.values()) {
       applyScannedDetailToItem(item, scanned);
@@ -1952,7 +1993,7 @@ export async function searchKleinanzeigenDe(
       const s1Ranked = scoreAndRankListings(out.map((x) => ({ ...x })), query);
       onStage1({ marketplace: 'kleinanzeigen.de', stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: s1Ranked.length, top3: s1Ranked.slice(0, 3), listings: s1Ranked });
     }
-    await enrichPortalListingsWithDetails(null, out, 10, { concurrency: 6, timeoutMs: 3800 });
+    await enrichPortalListingsWithDetails(null, out, 10, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800 });
     const ranked = scoreAndRankListings(out, query);
     return { marketplace: 'kleinanzeigen.de', tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
   } catch (e) {
@@ -2321,7 +2362,7 @@ export async function searchAutoScout24(
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages.autoscout24, listings, 40, { concurrency: 10, timeoutMs: 4200 });
+  await enrichPortalListingsWithDetails(warmPages.autoscout24, listings, 40, { concurrency: 10, timeoutMs: 3600, deadlineMs: t0 + 11500 });
   const ranked = scoreAndRankListings(listings, query);
   return {
     marketplace: 'autoscout24.com',
@@ -3132,7 +3173,7 @@ export async function searchWillhabenAt(
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages.willhaben, listings, 20, { concurrency: 8, timeoutMs: 3800 });
+  await enrichPortalListingsWithDetails(warmPages.willhaben, listings, 20, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
 
   const ranked = scoreAndRankListings(listings, query);
   return {
@@ -3242,7 +3283,7 @@ export async function searchSubitoIt(
   // Opportunistically scan detail pages ONLY for ads lacking `x.vin` to recover extra seller-text VINs
   const noVinTargets = listings.filter((x) => !x.vin).slice(0, 10);
   if (noVinTargets.length > 0) {
-    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200 });
+    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200, deadlineMs: t0 + 10800 });
   }
 
   if (listings.length > 0 && typeof onStage1 === 'function') {
@@ -3258,7 +3299,7 @@ export async function searchSubitoIt(
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages.subito, listings, 16, { concurrency: 8, timeoutMs: 3800 });
+  await enrichPortalListingsWithDetails(warmPages.subito, listings, 16, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
 
   const ranked = scoreAndRankListings(listings, query);
   return {
@@ -3513,9 +3554,12 @@ async function searchOlxMotorsPortal({
     });
   }
   if (olxTargets.length > 0) {
+    const olxDeadline = t0 + 11200;
     await mapWithConcurrency(olxTargets, 8, async (item) => {
+      const rem = olxDeadline - Date.now();
+      if (rem < 700) return;
       try {
-        const res = await fetchTextFast(item.url, { timeoutMs: 4500 });
+        const res = await fetchTextFast(item.url, { timeoutMs: Math.min(3600, rem - 200), retries: 0, priority: 'low' });
         if (!res.ok) return;
         const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
         if (!m) return;
@@ -3656,6 +3700,8 @@ async function searchAdevintaBenelux({
       const crashed = detectDamagedOrSalvage(`${x.title || ''} ${desc}`);
       const descVins = extractVinsFromText(desc);
       const carPassUrl = aMap.carPassUrl && /car-pass\.be/i.test(aMap.carPassUrl) ? aMap.carPassUrl : null;
+      const rawPlate = aMap.licensePlate || aMap.kenteken || aMap.numberPlate || null;
+      const licensePlate = rawPlate ? String(rawPlate).replace(/\s+/g, '').toUpperCase() : null;
 
       return {
         marketplace,
@@ -3677,6 +3723,7 @@ async function searchAdevintaBenelux({
         sellerName: x.sellerInformation?.sellerName || countryName,
         location: x.location?.cityName ? `${x.location.cityName}, ${countryName}` : countryName,
         vin: descVins[0] || null,
+        licensePlate,
         carPassUrl,
         inspectedBadge: Boolean(x.napAvailable || carPassUrl),
         accidentFree: !crashed,
@@ -3705,7 +3752,7 @@ async function searchAdevintaBenelux({
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages[pageKey], listings, 18, { concurrency: 8, timeoutMs: 3400 });
+  await enrichPortalListingsWithDetails(warmPages[pageKey], listings, 18, { concurrency: 8, timeoutMs: 3200, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return {
     marketplace,
@@ -3923,7 +3970,7 @@ export async function searchAutobazarEu(
   // Opportunistically scan detail pages ONLY for ads lacking `x.vin` to recover extra seller-text VINs
   const noVinTargets = listings.filter((x) => !x.vin).slice(0, 10);
   if (noVinTargets.length > 0) {
-    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200 });
+    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200, deadlineMs: t0 + 10800 });
   }
 
   const ranked = scoreAndRankListings(listings, query);
@@ -4043,7 +4090,7 @@ export async function searchCochesCom(
   // Opportunistically scan detail pages ONLY for ads lacking `x.vin` to recover extra seller-text VINs
   const noVinTargets = listings.filter((x) => !x.vin).slice(0, 10);
   if (noVinTargets.length > 0) {
-    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200 });
+    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200, deadlineMs: t0 + 10800 });
   }
 
   if (typeof onStage1 === 'function') {
@@ -4059,7 +4106,7 @@ export async function searchCochesCom(
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages.coches, listings, 16, { concurrency: 8, timeoutMs: 4200 });
+  await enrichPortalListingsWithDetails(warmPages.coches, listings, 16, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return {
     marketplace: 'coches.com',
@@ -4398,7 +4445,7 @@ async function searchAaaAutoPortal({ marketplace, baseUrl, listSlug, countryCode
   // Opportunistically scan detail pages ONLY for ads lacking `x.vin` to recover extra seller-text VINs
   const noVinTargets = listings.filter((x) => !x.vin).slice(0, 10);
   if (noVinTargets.length > 0) {
-    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200 });
+    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200, deadlineMs: t0 + 10800 });
   }
 
   const ranked = scoreAndRankListings(listings, query);
@@ -4511,7 +4558,7 @@ async function searchBazosPortal({ marketplace, baseUrl, motoBaseUrl, countryCod
   }
 
   // Enrich up to 24 detail pages (60–80% plaintext VIN yield!)
-  await enrichPortalListingsWithDetails(null, listings, 24, { concurrency: 10, timeoutMs: 3600 });
+  await enrichPortalListingsWithDetails(null, listings, 24, { concurrency: 10, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace, tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -4736,7 +4783,7 @@ export async function searchMotoGratkaPl(query, { minYear = '', maxPrice = '', m
     onStage1({ marketplace: 'motogratka.pl', stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: listings.length, top3: preRanked.slice(0, 3), listings: preRanked });
   }
 
-  await enrichPortalListingsWithDetails(null, listings, 20, { concurrency: 8, timeoutMs: 3800 });
+  await enrichPortalListingsWithDetails(null, listings, 20, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace: 'motogratka.pl', tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -5110,7 +5157,7 @@ export async function searchLArgusFr(query, { minYear = '', maxPrice = '', maxKm
   );
   const missingVinLg = listings.filter((x) => !x.vin).slice(0, 12);
   if (missingVinLg.length > 0) {
-    await enrichPortalListingsWithDetails(null, missingVinLg, 12, { concurrency: 6, timeoutMs: 3600 });
+    await enrichPortalListingsWithDetails(null, missingVinLg, 12, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   }
 
   const ranked = scoreAndRankListings(listings, query);
@@ -5122,42 +5169,58 @@ export async function searchLArgusFr(query, { minYear = '', maxPrice = '', maxKm
  */
 export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
-  const { rawWithoutBodyStyle, vehicleType } = parseMakeModelQuery(query);
+  const { rawWithoutBodyStyle, baseModelSlug, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
     return { marketplace: 'fr.renew.auto', tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const res = await fetchTextFast(`https://fr.renew.auto/achat-vehicules-occasions?query=${encodeURIComponent(rawWithoutBodyStyle)}`, { timeoutMs: 7500, retries: 0 });
-  if (!res.ok) return { marketplace: 'fr.renew.auto', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
-
-  const text = res.text.replace(/\\"/g, '"');
+  const qCandidates = [...new Set([rawWithoutBodyStyle, baseModelSlug?.replace(/-/g, ' ')].filter((s) => s && s.length >= 2))];
+  let text = '';
+  for (const cand of qCandidates) {
+    const res = await fetchTextFast(`https://fr.renew.auto/achat-vehicules-occasions.html?query=${encodeURIComponent(cand)}`, { timeoutMs: 7000, retries: 0 });
+    if (res.ok && res.text) {
+      const normalized = res.text.replace(/\\"/g, '"').replace(/\\u002F/g, '/');
+      if (/"vin":"[A-HJ-NPR-Z0-9]{17}"/.test(normalized)) {
+        text = normalized;
+        break;
+      }
+    }
+  }
+  if (!text) return { marketplace: 'fr.renew.auto', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
   const seenVins = new Set();
   let listings = [];
-  const vinRe = /"vin":"([A-HJ-NPR-Z0-9]{17})"/g;
-  let m;
-  while ((m = vinRe.exec(text)) !== null && listings.length < 40) {
+  const vinMatches = [...text.matchAll(/"vin":"([A-HJ-NPR-Z0-9]{17})"/g)];
+  for (let i = 0; i < vinMatches.length && listings.length < 40; i++) {
+    const m = vinMatches[i];
     const vin = cleanVin(m[1]);
     if (!vin || seenVins.has(vin)) continue;
     seenVins.add(vin);
-    const slice = text.slice(Math.max(0, m.index - 800), m.index + 1600);
-    const getStr = (k) => slice.match(new RegExp(`"${k}":"([^"]*)"`))?.[1] || null;
-    const getNum = (k) => {
-      const mm = slice.match(new RegExp(`"${k}":(\\d+(?:\\.\\d+)?)`));
-      return mm ? Number(mm[1]) : null;
-    };
-    const brand = getStr('vehicleBrand') || getStr('brand') || '';
-    const model = getStr('modelC') || getStr('model') || '';
-    const version = getStr('versionC') || getStr('version') || '';
-    const priceEur = getNum('price');
-    const mileageKm = getNum('km') || getNum('mileage');
-    const year = getNum('modelYear') || parseYear(getStr('firstRegistrationDate'));
-    const powerKw = getNum('powerKW');
-    const cc = getNum('capacity');
-    const plate = getStr('registrationNumber');
-    const ident = getStr('identifier') || getStr('productId');
-    const imgM = slice.match(/"(https:\/\/[^"]+\.(?:jpg|jpeg|webp|png))"/i);
-    const title = `${brand} ${model} ${version}`.replace(/\s+/g, ' ').trim();
+    const prevEnd = i > 0 ? vinMatches[i - 1].index + 20 : Math.max(0, m.index - 3000);
+    const nextStart = i + 1 < vinMatches.length ? vinMatches[i + 1].index : m.index + 6500;
+    const preSlice = text.slice(Math.max(prevEnd, m.index - 2400), m.index);
+    const postSlice = text.slice(m.index, Math.min(nextStart, m.index + 6500));
+
+    const brand = postSlice.match(/"brand":\{[^}]{0,120}"label":"([^"]+)"/)?.[1] || '';
+    const model = postSlice.match(/"model":\{[^}]{0,160}"label":"([^"]+)"/)?.[1] || '';
+    const version = postSlice.match(/"version":\{[^}]{0,180}"label":"([^"]+)"/)?.[1]?.trim() || '';
+    const allPrices = [...postSlice.matchAll(/"priceWithTaxes":(\d+(?:\.\d+)?)/g)].map((p) => Number(p[1])).filter((n) => n >= 1000 && n < 2000000);
+    // Renault Renew emits originalPrices[0].priceWithTaxes first and actual selling priceWithTaxes second
+    const priceEur = allPrices.length >= 2 ? allPrices[allPrices.length - 1] : allPrices[0] || null;
+    const mileageKm = Number(postSlice.match(/"mileage":(\d+)/)?.[1] || 0) || null;
+    const firstRegFull = postSlice.match(/"firstRegistrationDate":"(\d{4}-\d{2}-\d{2})"/)?.[1] || null;
+    const year = Number(postSlice.match(/"modelYear":(\d{4})/)?.[1] || 0) || parseYear(firstRegFull);
+    const co2Raw = Number(postSlice.match(/"co2":"?(\d{1,3})"?/)?.[1] || 0);
+    const co2 = co2Raw > 0 && co2Raw <= 600 ? co2Raw : null;
+    const powerHp = Number(postSlice.match(/"powerOutputHp":(\d{2,4})/)?.[1] || 0) || null;
+    const fuelType = postSlice.match(/"energy":\{[^}]{0,220}"label":"([^"]+)"/)?.[1] || null;
+    const gearbox = preSlice.match(/"transmission":\{[^}]{0,120}"label":"([^"]+)"/)?.[1] || null;
+    const locality = postSlice.match(/"locality":"([^"]+)"/)?.[1] || null;
+    const dealerName = postSlice.match(/"vehicleExhibitionSite":\{[\s\S]{0,400}?"name":"([^"]+)"/)?.[1] || 'Renew Certified FR';
+    const productId = postSlice.match(/"productId":"([^"]+)"/)?.[1] || postSlice.match(/"identifier":"([^"]+)"/)?.[1] || null;
+    const imgMatch = preSlice.match(/"url":"(https:\/\/[^"]+_(?:medium|large)\.(?:jpg|jpeg|webp|png))"/i) || preSlice.match(/"(https:\/\/[^"]+\.(?:jpg|jpeg|webp|png))"/i);
+    const title = [brand, version && version.toLowerCase().includes(model.toLowerCase()) ? version : `${model} ${version}`.trim()].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
     if (!title || !priceEur) continue;
     const crashed = detectDamagedOrSalvage(title);
+    const regDisplay = firstRegFull ? `${firstRegFull.slice(5, 7)}/${firstRegFull.slice(0, 4)}` : (year ? String(year) : null);
     listings.push({
       marketplace: 'fr.renew.auto',
       country: 'FR',
@@ -5165,25 +5228,27 @@ export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', ma
       title,
       variant: version || null,
       year,
-      registration: getStr('firstRegistrationDate')?.slice(0, 10) || (year ? String(year) : null),
+      registration: regDisplay,
+      ...(firstRegFull ? { registrationFullDate: firstRegFull } : {}),
       priceEur: Math.round(priceEur),
       priceFormatted: `€ ${Math.round(priceEur).toLocaleString('en-US')}`,
       negotiable: false,
-      mileageKm: mileageKm ? Math.round(mileageKm) : null,
-      mileageFormatted: mileageKm ? `${Math.round(mileageKm).toLocaleString('en-US')} km` : null,
-      powerHp: powerKw ? Math.round(powerKw * 1.35962) : null,
-      cc: cc || null,
+      mileageKm,
+      mileageFormatted: mileageKm ? `${mileageKm.toLocaleString('en-US')} km` : null,
+      powerHp,
+      co2,
+      fuelType,
+      gearbox,
       sellerType: 'Dealer',
-      sellerName: 'Renew Certified FR',
-      location: 'France',
+      sellerName: dealerName,
+      location: locality ? `${locality}, France` : 'France',
       vin,
-      licensePlate: plate || null,
       inspectedBadge: true,
       accidentFree: !crashed,
       crashed,
       damaged: crashed,
-      thumbnail: imgM ? imgM[1] : null,
-      url: ident ? `https://fr.renew.auto/achat-vehicules-occasions/detail.html?productId=${encodeURIComponent(ident)}` : 'https://fr.renew.auto/achat-vehicules-occasions',
+      thumbnail: imgMatch ? imgMatch[1] : null,
+      url: productId ? `https://fr.renew.auto/achat-vehicules-occasions/detail.html?productId=${encodeURIComponent(productId)}` : 'https://fr.renew.auto/achat-vehicules-occasions.html',
     });
   }
 
@@ -5434,10 +5499,10 @@ async function searchAutoScoutSisterPortal({ marketplace, host, pathRoot, countr
     });
     const noPlateNl = listings.filter((x) => !x.licensePlate).slice(0, 14);
     if (noPlateNl.length > 0) {
-      await enrichPortalListingsWithDetails(null, noPlateNl, 14, { concurrency: 6, timeoutMs: 3600 });
+      await enrichPortalListingsWithDetails(null, noPlateNl, 14, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800 });
     }
   } else {
-    await enrichPortalListingsWithDetails(null, listings, 12, { concurrency: 6, timeoutMs: 3600 });
+    await enrichPortalListingsWithDetails(null, listings, 12, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   }
 
   const ranked = scoreAndRankListings(listings, query);
@@ -5511,7 +5576,7 @@ export async function searchAutomobileIt(query, { minYear = '', maxPrice = '', m
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  await enrichPortalListingsWithDetails(null, listings, 10, { concurrency: 5, timeoutMs: 3600 });
+  await enrichPortalListingsWithDetails(null, listings, 10, { concurrency: 5, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace: 'automobile.it', tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -5520,7 +5585,7 @@ export async function searchAutomobileIt(query, { minYear = '', maxPrice = '', m
  * SCHIBSTED EU-27 NORDIC ENGINE (`blocket.se` SE & `dba.dk` DK — strictly EU-27, NO `finn.no`!)
  * Detail enrichment yields 83–100% REAL VINs + SE/DK License Plates (and DK DMR unlocks VINs from DK plates!).
  */
-async function searchSchibstedEuNordicPortal({ marketplace, host, countryCode, countryName, fxCurrency, query, minYear = '', maxPrice = '', maxKm = '' }) {
+async function searchSchibstedEuNordicPortal({ marketplace, host, countryCode, countryName, fxCurrency, query, minYear = '', maxPrice = '', maxKm = '', onStage1 = null }) {
   const t0 = Date.now();
   const { searchQueryClean, vehicleType } = parseMakeModelQuery(query);
   const seg = vehicleType === 'motorcycle' || vehicleType === 'quad' ? 'mc' : 'car';
@@ -5599,7 +5664,11 @@ async function searchSchibstedEuNordicPortal({ marketplace, host, countryCode, c
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  await enrichPortalListingsWithDetails(null, listings, 26, { concurrency: 8, timeoutMs: 4000 });
+  if (listings.length > 0 && typeof onStage1 === 'function') {
+    const preRanked = scoreAndRankListings(listings, query);
+    onStage1({ marketplace, stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: listings.length, top3: preRanked.slice(0, 3), listings: preRanked });
+  }
+  await enrichPortalListingsWithDetails(null, listings, 26, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace, tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -5687,7 +5756,7 @@ export async function searchMobileBg(query, { minYear = '', maxPrice = '', maxKm
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  await enrichPortalListingsWithDetails(null, listings, 10, { concurrency: 5, timeoutMs: 3600 });
+  await enrichPortalListingsWithDetails(null, listings, 10, { concurrency: 5, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace: 'mobile.bg', tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -5758,7 +5827,7 @@ export async function searchAutoBg(query, { minYear = '', maxPrice = '', maxKm =
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  await enrichPortalListingsWithDetails(null, listings, 10, { concurrency: 5, timeoutMs: 3600 });
+  await enrichPortalListingsWithDetails(null, listings, 10, { concurrency: 5, timeoutMs: 3600, deadlineMs: t0 + 10800 });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace: 'auto.bg', tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -5805,7 +5874,7 @@ export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '
   }
 
   const minPriceGuard = parsed.vehicleType === 'motorcycle' || parsed.vehicleType === 'quad' ? 400 : 1200;
-  let listings = rows
+  const parsedRows = rows
     .map((x) => {
       const priceEur = parseDigits(x.price);
       if (!priceEur || priceEur < minPriceGuard) return null;
@@ -5850,8 +5919,32 @@ export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '
         url: adUrl,
       };
     })
-    .filter(Boolean)
-    .filter((x) => isRelevantVehicleListing(x, query));
+    .filter(Boolean);
+
+  let listings = parsedRows.filter((x) => isRelevantVehicleListing(x, query));
+  // xe.gr puts generic model names in title ("Mercedes-benz Class C") while matching trim/badge ("c200")
+  // in the ad description. Verify up to 6 detail pages when server-side search matched rows!
+  if (listings.length === 0 && parsedRows.length > 0 && Date.now() - t0 < 8500) {
+    const candidates = parsedRows.slice(0, 6);
+    await mapWithConcurrency(candidates, 4, async (item) => {
+      if (Date.now() - t0 > 9800) return;
+      const dr = await fetchTextFast(item.url, { timeoutMs: 3200, retries: 0, priority: 'low' });
+      if (!dr.ok || !dr.text) return;
+      const decodedDet = dr.text.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+      const editionM = decodedDet.match(/"text":"Έκδοση"[^}]{0,120}"value":"([^"]+)"/i);
+      if (editionM) {
+        const ed = editionM[1].trim();
+        item.variant = ed;
+        const makeWord = item.title.split(/\s+/)[0] || '';
+        item.title = ed.toLowerCase().includes(makeWord.toLowerCase())
+          ? ed
+          : `${makeWord} ${ed}`.replace(/\s+/g, ' ').trim();
+      }
+      const vins = extractVinsFromText(decodedDet);
+      if (vins[0]) item.vin = vins[0];
+    });
+    listings = candidates.filter((x) => isRelevantVehicleListing(x, query));
+  }
 
   if (minYear) listings = listings.filter((x) => !x.year || x.year >= Number(minYear));
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
@@ -6002,13 +6095,10 @@ export function getActiveMarketplaceTasks(query, options = {}) {
         marketplace: marketName,
         run: (extraOpts = {}) => {
           let lastStage1 = null;
-          const wrappedStage1 =
-            typeof extraOpts.onStage1 === 'function'
-              ? (s1) => {
-                  lastStage1 = s1;
-                  extraOpts.onStage1(s1);
-                }
-              : undefined;
+          const wrappedStage1 = (s1) => {
+            lastStage1 = s1;
+            if (typeof extraOpts.onStage1 === 'function') extraOpts.onStage1(s1);
+          };
           let timerId = null;
           const timeoutP = new Promise((resolve) => {
             timerId = setTimeout(() => {
@@ -6478,7 +6568,7 @@ export function computeAggregatePayload(query, results, t0) {
 
 export async function searchAllMarketplaces(query, options = {}) {
   const t0 = Date.now();
-  await ensureWarmSessions();
+  // Do NOT block 54 pure-HTTP EU-27 portals waiting for car.gr Chromium cold-start!
   const entries = getActiveMarketplaceTasks(query, options);
   const results = await Promise.all(entries.map((e) => e.run()));
   return computeAggregatePayload(query, results, t0);
@@ -6547,7 +6637,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v6.3-eu27-${PORTAL_CATALOG.length}-portals-live-uncached`,
+            build: `v6.4-eu27-${PORTAL_CATALOG.length}-portals-priority-budgeted`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
@@ -7080,6 +7170,9 @@ if (isMainModule && cliQuery) {
           country: params.country || params.origin || 'DE',
           year: Number(params.year || decodedVin?.modelYear || 2018),
           registration: params.registration || '',
+          registrationFullDate: params.registrationFullDate || undefined,
+          crashed: params.crashed === '1' || params.crashed === 'true',
+          damaged: params.crashed === '1' || params.crashed === 'true',
           mileageKm: Number(params.mileageKm || params.km || 60000),
           co2: params.co2 ? Number(params.co2) : decodedVin?.co2Gkm || undefined,
           cc: parseDisplacementCc(params.cc) || decodedVin?.displacementCc || undefined,
@@ -7310,10 +7403,7 @@ if (isMainModule && cliQuery) {
           quota: quotaCheck.quota,
         });
 
-        await Promise.race([
-          ensureWarmSessions().catch(() => {}),
-          new Promise((r) => setTimeout(r, 12000)),
-        ]);
+        // Do NOT block all 54 pure-HTTP EU-27 portals on Chromium cold-start; searchCarGr warms lazily on its own task!
 
         const resultsByMarket = new Map();
         const stage2DoneSet = new Set();
