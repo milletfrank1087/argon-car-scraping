@@ -340,7 +340,7 @@ test('universal parser handles VW Golf GTI, Mercedes C200, BMW 320d, Porsche 911
   const c200 = parseMakeModelQuery('mercedes c200');
   assert.equal(c200.makeSlug, 'mercedes-benz');
   assert.equal(c200.as24ModelSlug, 'c-200');
-  assert.equal(c200.cochesSlug, 'mercedes-benz-clase-c');
+  assert.equal(c200.cochesSlug, 'mercedes-clase-c');
   assert.deepEqual(c200.mercedesBadge, { cls: 'c', num: '200', suf: '' });
 
   const c220 = parseMakeModelQuery('mercedes c 220 d amg');
@@ -890,6 +890,45 @@ test('scanHtmlForVinAndSpecs extracts Nordic <dt>/<dd> VIN + Plate cleanly witho
   const res2 = await scanHtmlForVinAndSpecs(plainHtml);
   assert.equal(res2.licensePlate, null);
   assert.equal(res2.crashed, false);
+});
+
+test('extractVinsFromText blocks lowercase hex tracking hashes (1c6e09f05d9091300) while preserving real VINs', () => {
+  const htmlJunk = 'analytics id 1c6e09f05d9091300 and token 1c6e09f05d9091300 in script';
+  assert.deepEqual(extractVinsFromText(htmlJunk), []);
+  const realText = 'Mercedes C200 chassis WDD2050041R307671 and Corvette 1G1YB2D40T5100394';
+  const found = extractVinsFromText(realText);
+  assert.ok(found.includes('WDD2050041R307671'));
+  assert.ok(found.includes('1G1YB2D40T5100394'));
+});
+
+test('scanHtmlForVinAndSpecs extracts prefixed AutoScout24 offerReference VINs', async () => {
+  const as24Html = `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: {
+      pageProps: {
+        listingDetails: {
+          identifier: { offerReference: 'GW-WBY2Z21040V345865' },
+          vehicle: { modelVersionInput: 'i8 Coupe eDrive' },
+          description: 'Clean German car',
+        },
+      },
+    },
+  })}</script></body></html>`;
+  const res = await scanHtmlForVinAndSpecs(as24Html);
+  assert.equal(res.vin, 'WBY2Z21040V345865');
+});
+
+test('decodeVin fastLocal resolves EU VDS patterns (VW Golf, Mercedes C-Class, Chevrolet Corvette)', async () => {
+  const golf = await decodeVin('WVWZZZ1KZ7W194232', 2007, { fastLocal: true });
+  assert.equal(golf.make, 'Volkswagen');
+  assert.equal(golf.model, 'Golf');
+
+  const c200 = await decodeVin('WDD2050041R307671', 2017, { fastLocal: true });
+  assert.equal(c200.make, 'Mercedes-Benz');
+  assert.equal(c200.model, 'C-Class');
+
+  const c8 = await decodeVin('1G1YB2D40T5100394', 2026, { fastLocal: true });
+  assert.equal(c8.make, 'Chevrolet');
+  assert.equal(c8.model, 'Corvette');
 });
 
 // ---------------------------------------------------------------- runner

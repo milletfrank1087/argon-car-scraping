@@ -733,7 +733,7 @@ export function parseMakeModelQuery(query) {
       mercedesBadge = { cls, num, suf };
       baseModelSlug = AUTOSCOUT_MERCEDES_CLASS_MAP[cls] || `${cls}-class`;
       as24ModelSlug = `${cls}-${num}`;
-      cochesSlug = `mercedes-benz-${COCHES_MERCEDES_CLASS_MAP[cls] || cls}`;
+      cochesSlug = `mercedes-${COCHES_MERCEDES_CLASS_MAP[cls] || cls}`;
       trimTokens = [`${cls}${num}${suf}`, ...tail];
     } else if (multiMatch) {
       baseModelSlug = multiMatch;
@@ -1066,12 +1066,14 @@ const DEFAULT_BROWSER_HEADERS = {
   'Sec-Fetch-User': '?1',
 };
 
-// Global Priority Outbound HTTP Gate: prevents 56 concurrent portals + detail enrichment from
-// flooding Contabo VPS with 300+ simultaneous TLS handshakes. Stage 1 search pages ('high')
-// ALWAYS preempt Stage 2 detail enrichment ('low') so search results arrive in 1-4s cleanly.
-const GLOBAL_HTTP_MAX_CONCURRENCY = 54;
+// 3-Tier Global Priority Outbound HTTP Gate: prevents 56 concurrent portals + detail enrichment from
+// flooding Contabo VPS sockets while ensuring Stage 1 search pages ('high') ALWAYS preempt Stage 2
+// high-yield VIN/plate/RDW/DMR detail enrichment ('medium'), which in turn preempts lower-yield
+// general detail scans ('low'). Queue-aware deadlineMs skips expired jobs immediately!
+const GLOBAL_HTTP_MAX_CONCURRENCY = 72;
 let globalHttpActive = 0;
 const globalHttpHighQueue = [];
+const globalHttpMediumQueue = [];
 const globalHttpLowQueue = [];
 
 function acquireGlobalHttpSlot(priority = 'high') {
@@ -1080,12 +1082,13 @@ function acquireGlobalHttpSlot(priority = 'high') {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    (priority === 'low' ? globalHttpLowQueue : globalHttpHighQueue).push(resolve);
+    const q = priority === 'low' ? globalHttpLowQueue : priority === 'medium' ? globalHttpMediumQueue : globalHttpHighQueue;
+    q.push(resolve);
   });
 }
 
 function releaseGlobalHttpSlot() {
-  const next = globalHttpHighQueue.shift() || globalHttpLowQueue.shift();
+  const next = globalHttpHighQueue.shift() || globalHttpMediumQueue.shift() || globalHttpLowQueue.shift();
   if (next) {
     next();
   } else {
@@ -1095,15 +1098,23 @@ function releaseGlobalHttpSlot() {
 
 /**
  * Fast pooled native Node HTTP text fetch (bypasses Playwright CDP serialization overhead)
- * with realistic Chrome browser headers, global priority concurrency gate, and automatic 1x retry on transient resets.
+ * with realistic Chrome browser headers, 3-tier global priority gate, deadline awareness, and automatic 1x retry on transient resets.
  */
-async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 1, priority = 'high' } = {}) {
+async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 1, priority = 'high', deadlineMs = 0 } = {}) {
   const mergedHeaders = { ...DEFAULT_BROWSER_HEADERS, ...headers };
   let lastResult = { ok: false, status: 0, text: '', error: 'fetch_failed' };
   for (let attempt = 0; attempt <= retries; attempt++) {
+    if (deadlineMs && deadlineMs - Date.now() < 450) {
+      return { ok: false, status: 0, text: '', error: 'deadline_exceeded' };
+    }
     await acquireGlobalHttpSlot(priority);
+    if (deadlineMs && deadlineMs - Date.now() < 350) {
+      releaseGlobalHttpSlot();
+      return { ok: false, status: 0, text: '', error: 'deadline_exceeded' };
+    }
+    const effectiveTimeout = deadlineMs ? Math.max(300, Math.min(timeoutMs, deadlineMs - Date.now() - 120)) : timeoutMs;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const timer = setTimeout(() => ctrl.abort(), effectiveTimeout);
     try {
       const r = await fetch(url, { signal: ctrl.signal, headers: mergedHeaders });
       if (r.ok) {
@@ -1131,11 +1142,12 @@ async function fetchTextFast(url, { timeoutMs = 4500, headers = {}, retries = 1,
   return lastResult;
 }
 
-async function fetchJsonFast(url, { timeoutMs = 4500, headers = {}, retries = 1, priority = 'high' } = {}) {
+async function fetchJsonFast(url, { timeoutMs = 4500, headers = {}, retries = 1, priority = 'high', deadlineMs = 0 } = {}) {
   const res = await fetchTextFast(url, {
     timeoutMs,
     retries,
     priority,
+    deadlineMs,
     headers: {
       Accept: 'application/json, text/plain, */*',
       'Sec-Fetch-Dest': 'empty',
@@ -1260,7 +1272,7 @@ function applyScannedDetailToItem(item, scanned) {
   }
 }
 
-async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { concurrency = 6, timeoutMs = 4200, deadlineMs = Date.now() + 9500 } = {}) {
+async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { concurrency = 6, timeoutMs = 4200, deadlineMs = Date.now() + 9500, priority = 'low' } = {}) {
   if (!Array.isArray(listings) || listings.length === 0) return;
   if (deadlineMs - Date.now() < 600) return;
   const eligible = listings.filter((x) => x.url && /^https?:\/\//i.test(x.url));
@@ -1293,7 +1305,7 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
     await mapWithConcurrency(uncachedTargets, concurrency, async (item) => {
       const rem = deadlineMs - Date.now();
       if (rem < 650) return;
-      const res = await fetchTextFast(item.url, { timeoutMs: Math.min(timeoutMs, rem - 250), retries: 0, priority: 'low' });
+      const res = await fetchTextFast(item.url, { timeoutMs: Math.min(timeoutMs, rem - 250), retries: 0, priority, deadlineMs });
       if (res.ok && res.text.length > 1500) {
         htmlByUrl[item.url] = res.text;
       } else if (res.status === 403 || res.status === 429) {
@@ -1346,7 +1358,7 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
       scannedByUrl.set(item.url, { item, html, scanned });
 
       const plate = scanned.licensePlate || item.licensePlate;
-      if (plate && (item.country === 'NL' || item.marketplace === 'marktplaats.nl' || item.marketplace === 'autotrader.nl')) {
+      if (plate && (item.country === 'NL' || item.marketplace === 'marktplaats.nl' || item.marketplace === 'autotrader.nl' || item.marketplace === 'autotrack.nl' || item.marketplace === 'gaspedaal.nl')) {
         pendingRdw.push({ item, scanned, nlPlate: plate });
       }
       if (plate && item.country === 'DK' && !(scanned.vin || item.vin)) {
@@ -1378,11 +1390,14 @@ async function enrichPortalListingsWithDetails(page, listings, maxItems = 14, { 
             })
           : Promise.resolve(),
         pendingDkDmr.length > 0
-          ? mapWithConcurrency(pendingDkDmr.slice(0, 12), 6, async ({ scanned, dkPlate }) => {
+          ? mapWithConcurrency(pendingDkDmr.slice(0, 26), 8, async ({ item, scanned, dkPlate }) => {
               if (deadlineMs - Date.now() < 500) return;
               const dmr = await lookupDanishDmrByVinOrPlate({ licensePlate: dkPlate, country: 'DK' });
               if (dmr) {
-                if (dmr.vin && !scanned.vin) scanned.vin = dmr.vin;
+                if (dmr.vin && !scanned.vin) {
+                  scanned.vin = dmr.vin;
+                  scanned.decodedVin = await decodeVin(dmr.vin, item.year, { fastLocal: true });
+                }
                 if (dmr.firstRegDate && !scanned.registrationFullDate) scanned.registrationFullDate = dmr.firstRegDate;
               }
             })
@@ -2362,7 +2377,7 @@ export async function searchAutoScout24(
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages.autoscout24, listings, 40, { concurrency: 10, timeoutMs: 3600, deadlineMs: t0 + 11500 });
+  await enrichPortalListingsWithDetails(warmPages.autoscout24, listings, 24, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11200, priority: 'low' });
   const ranked = scoreAndRankListings(listings, query);
   return {
     marketplace: 'autoscout24.com',
@@ -2719,10 +2734,17 @@ async function searchAutoUnclePortal({
   } else if (bmwSeriesNum) {
     modelCandidates.push(`${bmwSeriesNum.series}er`, `${bmwSeriesNum.series}-Series`);
   } else {
-    if (baseModelSlug) {
-      modelCandidates.push(baseModelSlug, baseModelSlug.charAt(0).toUpperCase() + baseModelSlug.slice(1));
+    // AutoUncle uses space-separated model+trim paths (e.g. "/Volkswagen/Golf%20GTI") when a trim is requested!
+    if (modelSlug && modelSlug !== baseModelSlug) {
+      const titledTrim = modelSlug
+        .split('-')
+        .map((w) => (/^(?:gti|gtd|gte|gt\d?|rs\d?|amg|r|cs|svj|c\d)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+        .join(' ');
+      modelCandidates.push(titledTrim, modelSlug);
     }
-    if (modelSlug && modelSlug !== baseModelSlug) modelCandidates.push(modelSlug);
+    if (baseModelSlug) {
+      modelCandidates.push(baseModelSlug.charAt(0).toUpperCase() + baseModelSlug.slice(1), baseModelSlug);
+    }
   }
 
   let html = '';
@@ -3057,9 +3079,11 @@ export async function searchSautoCz(
     });
   }
   if (sautoTargets.length > 0) {
+    const sautoDeadline = t0 + 11000;
     await mapWithConcurrency(sautoTargets, 10, async (item) => {
+      if (sautoDeadline - Date.now() < 550) return;
       try {
-        const res = await fetchJsonFast(`https://www.sauto.cz/api/v1/items/${item.id}`, { timeoutMs: 4500 });
+        const res = await fetchJsonFast(`https://www.sauto.cz/api/v1/items/${item.id}`, { timeoutMs: 4200, priority: 'medium', deadlineMs: sautoDeadline });
         if (!res.ok || !res.json) return;
         const detail = await parseSautoItemDetail(res.json);
         if (!detail) return;
@@ -3492,8 +3516,9 @@ async function searchOlxMotorsPortal({
   if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
   if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
 
-  // Batch-fetch __NEXT_DATA__.props.pageProps.advert fresh for matched OLX listings (up to 28 ads!)
-  const olxTargets = listings.slice(0, 28).filter((x) => x.url);
+  // Batch-fetch __NEXT_DATA__.props.pageProps.advert fresh for top OLX Group ads (capped at 12 at 'low' priority
+  // since OLX Group captcha-gates VINs; still captures seller-text VINs/CO2/options without starving high-yield portals!)
+  const olxTargets = listings.slice(0, 12).filter((x) => x.url);
   const applyOlxDetail = (item, detail) => {
     if (!detail) return;
     if (detail.vin) {
@@ -3559,7 +3584,7 @@ async function searchOlxMotorsPortal({
       const rem = olxDeadline - Date.now();
       if (rem < 700) return;
       try {
-        const res = await fetchTextFast(item.url, { timeoutMs: Math.min(3600, rem - 200), retries: 0, priority: 'low' });
+        const res = await fetchTextFast(item.url, { timeoutMs: Math.min(3600, rem - 200), retries: 0, priority: 'low', deadlineMs: olxDeadline });
         if (!res.ok) return;
         const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
         if (!m) return;
@@ -3752,7 +3777,27 @@ async function searchAdevintaBenelux({
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages[pageKey], listings, 18, { concurrency: 8, timeoutMs: 3200, deadlineMs: t0 + 10800 });
+  if (countryCode === 'NL') {
+    // Marktplaats.nl detail pages unlock 55-70% Dutch Kenteken plates -> 8-table official RDW OpenData!
+    await enrichPortalListingsWithDetails(warmPages[pageKey], listings, 20, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11200, priority: 'medium' });
+  } else {
+    // 2dehands.be / 2ememain.be already expose carPassUrl in Stage 1! Verify those Car-Pass VHRs directly
+    // and only fetch heavy detail HTML for ads without a Car-Pass URL (saves 20+ HTTP slots!).
+    const hasCp = listings.filter((x) => x.carPassUrl).slice(0, 12);
+    const needHtml = listings.filter((x) => !x.carPassUrl).slice(0, 8);
+    await Promise.all([
+      hasCp.length > 0
+        ? mapWithConcurrency(hasCp, 6, async (item) => {
+            if (t0 + 10800 - Date.now() < 600) return;
+            const cp = await lookupBelgianCarPass(item.carPassUrl);
+            if (cp?.active) applyScannedDetailToItem(item, { carPassUrl: item.carPassUrl, carPass: cp });
+          })
+        : Promise.resolve(),
+      needHtml.length > 0
+        ? enrichPortalListingsWithDetails(warmPages[pageKey], needHtml, 8, { concurrency: 5, timeoutMs: 3200, deadlineMs: t0 + 10800, priority: 'low' })
+        : Promise.resolve(),
+    ]);
+  }
   const ranked = scoreAndRankListings(listings, query);
   return {
     marketplace,
@@ -4087,12 +4132,6 @@ export async function searchCochesCom(
     })
   );
 
-  // Opportunistically scan detail pages ONLY for ads lacking `x.vin` to recover extra seller-text VINs
-  const noVinTargets = listings.filter((x) => !x.vin).slice(0, 10);
-  if (noVinTargets.length > 0) {
-    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200, deadlineMs: t0 + 10800 });
-  }
-
   if (typeof onStage1 === 'function') {
     const preRanked = scoreAndRankListings(listings, query);
     onStage1({
@@ -4106,7 +4145,8 @@ export async function searchCochesCom(
     });
   }
 
-  await enrichPortalListingsWithDetails(warmPages.coches, listings, 16, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
+  // Single high-priority detail pass for ES plates, CO2, and seller-text VINs
+  await enrichPortalListingsWithDetails(warmPages.coches, listings, 16, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11000, priority: 'medium' });
   const ranked = scoreAndRankListings(listings, query);
   return {
     marketplace: 'coches.com',
@@ -4442,12 +4482,6 @@ async function searchAaaAutoPortal({ marketplace, baseUrl, listSlug, countryCode
     })
   );
 
-  // Opportunistically scan detail pages ONLY for ads lacking `x.vin` to recover extra seller-text VINs
-  const noVinTargets = listings.filter((x) => !x.vin).slice(0, 10);
-  if (noVinTargets.length > 0) {
-    await enrichPortalListingsWithDetails(null, noVinTargets, 10, { concurrency: 6, timeoutMs: 3200, deadlineMs: t0 + 10800 });
-  }
-
   const ranked = scoreAndRankListings(listings, query);
   return {
     marketplace,
@@ -4557,8 +4591,8 @@ async function searchBazosPortal({ marketplace, baseUrl, motoBaseUrl, countryCod
     onStage1({ marketplace, stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: listings.length, top3: preRanked.slice(0, 3), listings: preRanked });
   }
 
-  // Enrich up to 24 detail pages (60–80% plaintext VIN yield!)
-  await enrichPortalListingsWithDetails(null, listings, 24, { concurrency: 10, timeoutMs: 3600, deadlineMs: t0 + 10800 });
+  // Enrich up to 22 detail pages at 'medium' priority (60–80% plaintext VIN yield!)
+  await enrichPortalListingsWithDetails(null, listings, 22, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11000, priority: 'medium' });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace, tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -4783,7 +4817,7 @@ export async function searchMotoGratkaPl(query, { minYear = '', maxPrice = '', m
     onStage1({ marketplace: 'motogratka.pl', stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: listings.length, top3: preRanked.slice(0, 3), listings: preRanked });
   }
 
-  await enrichPortalListingsWithDetails(null, listings, 20, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
+  await enrichPortalListingsWithDetails(null, listings, 18, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11000, priority: 'medium' });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace: 'motogratka.pl', tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -4833,50 +4867,36 @@ async function searchDasWeltAutoPortal({
   const guessBrand = makeCandidates[0] || makeSlug;
   let resolvedBrandVal = null;
   let rawBrandContent = null;
+  let modelsFlat = [];
 
-  if (caches.dwaBrands.has(host)) {
-    const cachedB = matchBrandFromList(caches.dwaBrands.get(host));
-    if (!cachedB) {
+  // Strictly uncached brand/model inventory lookup so newly listed stock is never missed
+  const initUrl = `https://${host}/api/locales/${locale}/vehicles/search?brands=${encodeURIComponent(guessBrand)}&pageSize=36`;
+  const initRes = await fetchJsonFast(initUrl, { timeoutMs: 6500, retries: 1 });
+  if (!initRes.ok || !initRes.json) {
+    if (initRes.status === 404 || initRes.status === 400) {
       return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
     }
-    resolvedBrandVal = cachedB.value;
-  } else {
-    const initUrl = `https://${host}/api/locales/${locale}/vehicles/search?brands=${encodeURIComponent(guessBrand)}&pageSize=36`;
-    const initRes = await fetchJsonFast(initUrl, { timeoutMs: 6500, retries: 1 });
-    if (!initRes.ok || !initRes.json) {
-      if (initRes.status === 404 || initRes.status === 400) {
-        return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
-      }
-      throw new Error(`${marketplace} HTTP ${initRes.status || 'timeout'}`);
-    }
-    const brandsFlat = (initRes.json.searchItems?.brands || []).flat().filter(Boolean);
-    if (brandsFlat.length > 0) caches.dwaBrands.set(host, brandsFlat);
-    const matchedB = matchBrandFromList(brandsFlat);
-    if (!matchedB) {
-      return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
-    }
-    resolvedBrandVal = matchedB.value;
-    if (resolvedBrandVal === guessBrand) {
-      const mFlat = (initRes.json.searchItems?.models || []).flat().filter((m) => m && m.value && m.count > 0);
-      if (mFlat.length > 0) caches.dwaModels.set(`${host}:${resolvedBrandVal}`, mFlat);
-      rawBrandContent = initRes.json.resultListPage?.content || null;
-    }
+    throw new Error(`${marketplace} HTTP ${initRes.status || 'timeout'}`);
   }
-
-  const mCacheKey = `${host}:${resolvedBrandVal}`;
-  if (!caches.dwaModels.has(mCacheKey)) {
+  const brandsFlat = (initRes.json.searchItems?.brands || []).flat().filter(Boolean);
+  const matchedB = matchBrandFromList(brandsFlat);
+  if (!matchedB) {
+    return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+  }
+  resolvedBrandVal = matchedB.value;
+  if (resolvedBrandVal === guessBrand) {
+    modelsFlat = (initRes.json.searchItems?.models || []).flat().filter((m) => m && m.value && m.count > 0);
+    rawBrandContent = initRes.json.resultListPage?.content || null;
+  } else {
     const mRes = await fetchJsonFast(
       `https://${host}/api/locales/${locale}/vehicles/search?brands=${encodeURIComponent(resolvedBrandVal)}&pageSize=36`,
       { timeoutMs: 6500, retries: 1 }
     );
     if (mRes.ok && mRes.json) {
-      const mFlat = (mRes.json.searchItems?.models || []).flat().filter((m) => m && m.value && m.count > 0);
-      caches.dwaModels.set(mCacheKey, mFlat);
+      modelsFlat = (mRes.json.searchItems?.models || []).flat().filter((m) => m && m.value && m.count > 0);
       rawBrandContent = mRes.json.resultListPage?.content || null;
     }
   }
-
-  const modelsFlat = caches.dwaModels.get(mCacheKey) || [];
   let matchedModels = [];
   if (mercedesBadge) {
     const cls = mercedesBadge.cls.toLowerCase();
@@ -5055,11 +5075,12 @@ export const searchDasWeltAutoBg = (q, opts = {}) => searchDasWeltAutoPortal({ m
  */
 export async function searchLArgusFr(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
-  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  const { makeSlug, baseModelSlug, modelSlug, mercedesBadge, bmwSeriesNum, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
     return { marketplace: 'largus.fr', tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const frClassSlug = mercedesBadge ? `classe-${mercedesBadge.cls}` : bmwSeriesNum ? `serie-${bmwSeriesNum.series}` : null;
+  const modSlugs = [...new Set([frClassSlug, baseModelSlug, modelSlug].filter(Boolean))];
   let html = '';
   for (const mod of modSlugs) {
     const res = await fetchTextFast(`https://occasion.largus.fr/auto/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}/`, { timeoutMs: 7500, retries: 0 });
@@ -5157,7 +5178,7 @@ export async function searchLArgusFr(query, { minYear = '', maxPrice = '', maxKm
   );
   const missingVinLg = listings.filter((x) => !x.vin).slice(0, 12);
   if (missingVinLg.length > 0) {
-    await enrichPortalListingsWithDetails(null, missingVinLg, 12, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800 });
+    await enrichPortalListingsWithDetails(null, missingVinLg, 12, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 11000, priority: 'medium' });
   }
 
   const ranked = scoreAndRankListings(listings, query);
@@ -5169,11 +5190,12 @@ export async function searchLArgusFr(query, { minYear = '', maxPrice = '', maxKm
  */
 export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
-  const { rawWithoutBodyStyle, baseModelSlug, vehicleType } = parseMakeModelQuery(query);
+  const { rawWithoutBodyStyle, baseModelSlug, mercedesBadge, bmwSeriesNum, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
     return { marketplace: 'fr.renew.auto', tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const qCandidates = [...new Set([rawWithoutBodyStyle, baseModelSlug?.replace(/-/g, ' ')].filter((s) => s && s.length >= 2))];
+  const frClassQ = mercedesBadge ? `mercedes classe ${mercedesBadge.cls}` : bmwSeriesNum ? `bmw serie ${bmwSeriesNum.series}` : null;
+  const qCandidates = [...new Set([rawWithoutBodyStyle, frClassQ, baseModelSlug?.replace(/-/g, ' ')].filter((s) => s && s.length >= 2))];
   let text = '';
   for (const cand of qCandidates) {
     const res = await fetchTextFast(`https://fr.renew.auto/achat-vehicules-occasions.html?query=${encodeURIComponent(cand)}`, { timeoutMs: 7000, retries: 0 });
@@ -5274,11 +5296,12 @@ export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', ma
  */
 export async function searchCarvagoEu(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
-  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  const { makeSlug, baseModelSlug, modelSlug, as24ModelSlug, mercedesBadge, bmwSeriesNum, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
     return { marketplace: 'carvago.com', tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const classSlug = mercedesBadge ? `${mercedesBadge.cls}-class` : bmwSeriesNum ? `${bmwSeriesNum.series}-series` : null;
+  const modSlugs = [...new Set([as24ModelSlug, baseModelSlug, modelSlug, classSlug].filter(Boolean))];
   let items = [];
   for (const mod of modSlugs) {
     const res = await fetchTextFast(`https://carvago.com/cars/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}`, { timeoutMs: 8000, retries: 0 });
@@ -5346,11 +5369,12 @@ export async function searchCarvagoEu(query, { minYear = '', maxPrice = '', maxK
  */
 export async function searchGaspedaalNl(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
-  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  const { makeSlug, baseModelSlug, modelSlug, mercedesBadge, bmwSeriesNum, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
     return { marketplace: 'gaspedaal.nl', tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const nlClassSlug = mercedesBadge ? `${mercedesBadge.cls}-klasse` : bmwSeriesNum ? `${bmwSeriesNum.series}-serie` : null;
+  const modSlugs = [...new Set([nlClassSlug, baseModelSlug, modelSlug].filter(Boolean))];
   let ldItems = [];
   for (const mod of modSlugs) {
     const res = await fetchTextFast(`https://www.gaspedaal.nl/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}`, { timeoutMs: 7500, retries: 0 });
@@ -5497,12 +5521,12 @@ async function searchAutoScoutSisterPortal({ marketplace, host, pathRoot, countr
         item._needsImportRecalc = true;
       }
     });
-    const noPlateNl = listings.filter((x) => !x.licensePlate).slice(0, 14);
+    const noPlateNl = listings.filter((x) => !x.licensePlate).slice(0, 16);
     if (noPlateNl.length > 0) {
-      await enrichPortalListingsWithDetails(null, noPlateNl, 14, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800 });
+      await enrichPortalListingsWithDetails(null, noPlateNl, 16, { concurrency: 8, timeoutMs: 4000, deadlineMs: t0 + 11200, priority: 'medium' });
     }
   } else {
-    await enrichPortalListingsWithDetails(null, listings, 12, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800 });
+    await enrichPortalListingsWithDetails(null, listings, 10, { concurrency: 6, timeoutMs: 3600, deadlineMs: t0 + 10800, priority: 'low' });
   }
 
   const ranked = scoreAndRankListings(listings, query);
@@ -5668,7 +5692,7 @@ async function searchSchibstedEuNordicPortal({ marketplace, host, countryCode, c
     const preRanked = scoreAndRankListings(listings, query);
     onStage1({ marketplace, stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: listings.length, top3: preRanked.slice(0, 3), listings: preRanked });
   }
-  await enrichPortalListingsWithDetails(null, listings, 26, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 10800 });
+  await enrichPortalListingsWithDetails(null, listings, 26, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11400, priority: 'medium' });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace, tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -5681,11 +5705,12 @@ export const searchDbaDk = (q, opts = {}) => searchSchibstedEuNordicPortal({ mar
  */
 export async function searchMobileBg(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
-  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  const { makeSlug, baseModelSlug, modelSlug, mercedesBadge, bmwSeriesNum, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
     return { marketplace: 'mobile.bg', tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const bgMercSlugs = mercedesBadge ? [`${mercedesBadge.cls}-klasa`, `${mercedesBadge.cls}-${mercedesBadge.num}`] : bmwSeriesNum ? [`${bmwSeriesNum.series}-seriya`] : [];
+  const modSlugs = [...new Set([...bgMercSlugs, baseModelSlug, modelSlug].filter(Boolean))];
   let html = '';
   for (const mod of modSlugs) {
     try {
@@ -5766,11 +5791,12 @@ export async function searchMobileBg(query, { minYear = '', maxPrice = '', maxKm
  */
 export async function searchAutoBg(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
-  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  const { makeSlug, baseModelSlug, modelSlug, mercedesBadge, bmwSeriesNum, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
     return { marketplace: 'auto.bg', tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const bgAutoSlugs = mercedesBadge ? [`${mercedesBadge.cls}-${mercedesBadge.num}`, `${mercedesBadge.cls}-klasa`] : bmwSeriesNum ? [`${bmwSeriesNum.series}-seriya`] : [];
+  const modSlugs = [...new Set([...bgAutoSlugs, baseModelSlug, modelSlug].filter(Boolean))];
   let html = '';
   for (const mod of modSlugs) {
     const res = await fetchTextFast(`https://www.auto.bg/obiavi/avtomobili-dzhipove/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}`, { timeoutMs: 7500, retries: 0 });
@@ -5786,16 +5812,28 @@ export async function searchAutoBg(query, { minYear = '', maxPrice = '', maxKm =
     .slice(0, 30)
     .map((c, idx) => {
       const hrefM = c.match(/href="(\/obiava\/\d+[^"]*)"/i);
-      const altM = c.match(/alt="([^"]+)"/i);
-      const imgM = c.match(/src="((?:https?:)?\/\/[^"]+\.(?:webp|jpg|jpeg))"/i);
+      const alts = [...c.matchAll(/alt="([^"]{4,})"/gi)]
+        .map((m) => m[1].trim())
+        .filter((a) => !/^(?:топ\s*обява|vip|промо|нова|top|badge)/i.test(a));
+      const slugTitle = hrefM?.[1]
+        ? hrefM[1]
+            .replace(/^\/obiava\/\d+\//i, '')
+            .replace(/[-_]+/g, ' ')
+            .replace(/\b\w/g, (ch) => ch.toUpperCase())
+            .trim()
+        : '';
+      const imgMatches = [...c.matchAll(/src="((?:https?:)?\/\/[^"]+\.(?:webp|jpg|jpeg))"/gi)]
+        .map((m) => m[1])
+        .filter((u) => !/top|vip|badge|icon|logo/i.test(u));
+      const imgSrc = imgMatches[0] || c.match(/src="((?:https?:)?\/\/[^"]+\.(?:webp|jpg|jpeg))"/i)?.[1] || null;
       const txt = c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       const eurM = txt.match(/(\d[\d\s]{2,8})\s*(?:€|EUR)/i);
       const bgnM = txt.match(/(\d[\d\s]{2,8})\s*(?:лв|BGN)/i);
       const priceEur = eurM ? parseDigits(eurM[1]) : bgnM ? Math.round(parseDigits(bgnM[1]) / 1.95583) : null;
-      const year = parseYear(txt) || parseYear(altM?.[1] || '');
+      const year = parseYear(txt) || parseYear(alts[0] || slugTitle);
       const kmM = txt.match(/(\d[\d\s]{1,8})\s*(?:км|km)/i);
       const mileageKm = kmM ? parseDigits(kmM[1]) : null;
-      const title = (altM ? altM[1] : txt.slice(0, 60)).trim();
+      const title = (alts[0] || slugTitle || txt.slice(0, 60)).trim();
       const crashed = detectDamagedOrSalvage(`${title} ${txt}`);
       return {
         marketplace: 'auto.bg',
@@ -5817,7 +5855,7 @@ export async function searchAutoBg(query, { minYear = '', maxPrice = '', maxKm =
         accidentFree: !crashed,
         crashed,
         damaged: crashed,
-        thumbnail: imgM ? (imgM[1].startsWith('http') ? imgM[1] : `https:${imgM[1]}`) : null,
+        thumbnail: imgSrc ? (imgSrc.startsWith('http') ? imgSrc : `https:${imgSrc}`) : null,
         url: hrefM ? `https://www.auto.bg${hrefM[1]}` : 'https://www.auto.bg',
       };
     })
@@ -5840,7 +5878,9 @@ export async function searchAutoBg(query, { minYear = '', maxPrice = '', maxKm =
 export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
   const t0 = Date.now();
   const parsed = parseMakeModelQuery(query);
-  const cleanQ = (parsed.rawWithoutBodyStyle || parsed.searchQueryClean || query || '').trim();
+  const rawQ = (parsed.rawWithoutBodyStyle || parsed.searchQueryClean || query || '').trim();
+  // xe.gr indexes full manufacturer names ("volkswagen", "mercedes"), not abbreviations ("vw", "mb")!
+  const cleanQ = rawQ.replace(/^vw\b/i, 'volkswagen').replace(/^mb\b/i, 'mercedes').replace(/^chevy\b/i, 'chevrolet');
   if (!cleanQ) return { marketplace: 'xe.gr', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
 
   const sp = new URLSearchParams({
@@ -5925,10 +5965,10 @@ export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '
   // xe.gr puts generic model names in title ("Mercedes-benz Class C") while matching trim/badge ("c200")
   // in the ad description. Verify up to 6 detail pages when server-side search matched rows!
   if (listings.length === 0 && parsedRows.length > 0 && Date.now() - t0 < 8500) {
-    const candidates = parsedRows.slice(0, 6);
+    const candidates = parsedRows.slice(0, 8);
     await mapWithConcurrency(candidates, 4, async (item) => {
-      if (Date.now() - t0 > 9800) return;
-      const dr = await fetchTextFast(item.url, { timeoutMs: 3200, retries: 0, priority: 'low' });
+      if (Date.now() - t0 > 10200) return;
+      const dr = await fetchTextFast(item.url, { timeoutMs: 3600, retries: 0, priority: 'medium', deadlineMs: t0 + 10800 });
       if (!dr.ok || !dr.text) return;
       const decodedDet = dr.text.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
       const editionM = decodedDet.match(/"text":"Έκδοση"[^}]{0,120}"value":"([^"]+)"/i);
@@ -5940,7 +5980,13 @@ export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '
           ? ed
           : `${makeWord} ${ed}`.replace(/\s+/g, ' ').trim();
       }
-      const vins = extractVinsFromText(decodedDet);
+      // Scan ONLY visible ad text (strip <script>/<style>/HTML tags!) so analytics/UUID hex hashes never leak as fake VINs!
+      const visibleDet = decodedDet
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ');
+      const vins = extractVinsFromText(visibleDet);
       if (vins[0]) item.vin = vins[0];
     });
     listings = candidates.filter((x) => isRelevantVehicleListing(x, query));
@@ -6637,7 +6683,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v6.4-eu27-${PORTAL_CATALOG.length}-portals-priority-budgeted`,
+            build: `v6.5-eu27-${PORTAL_CATALOG.length}-portals-max-vin-sweep`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
@@ -6958,10 +7004,14 @@ if (isMainModule && cliQuery) {
         const results = await mapWithConcurrency(targets.slice(0, 60), 4, async (t) => {
           try {
             return await runPublicVinSweepItem({
+              id: t.id || null,
               vin: t.vin || '',
               licensePlate: t.licensePlate || t.plate || '',
               country: t.country || '',
               fallbackYear: t.year || null,
+              fallbackTitle: t.title || '',
+              fallbackMake: t.make || '',
+              fallbackModel: t.model || '',
               carPassUrl: t.carPassUrl || '',
               activeListings: latestAggregatedListings,
             });
@@ -6992,6 +7042,7 @@ if (isMainModule && cliQuery) {
               seenKeys.add(k);
               targets.push({
                 id: it.id,
+                title: it.title || '',
                 vin: it.vin || '',
                 licensePlate: it.licensePlate || '',
                 country: it.country || '',
@@ -7030,10 +7081,14 @@ if (isMainModule && cliQuery) {
           if (closed) return;
           try {
             const sweep = await runPublicVinSweepItem({
+              id: t.id || null,
               vin: t.vin || '',
               licensePlate: t.licensePlate || t.plate || '',
               country: t.country || '',
               fallbackYear: t.year || null,
+              fallbackTitle: t.title || '',
+              fallbackMake: t.make || '',
+              fallbackModel: t.model || '',
               carPassUrl: t.carPassUrl || '',
               activeListings: latestAggregatedListings,
             });

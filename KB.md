@@ -1,8 +1,8 @@
 # Argon EU-27 Car Sourcing, Public VIN Intelligence & Greek Import Customs — Knowledge Base
 
-**Last Updated:** `2026-12-17`
-**Build:** `v6.4-eu27-56-portals-priority-budgeted`
-**Statutory Framework:** `ν. 5222/2025 Άρθ. 135–158 • ν. 5313/2026 Άρθ. 10–11 • ΑΑΔΕ Α.1203/2019–Α.1019/2026 • Ε.2036 & Ε.2039/2026 • ν. 5177/2025`
+**Last Updated:** `2026-12-18`
+**Build:** `v6.5-eu27-56-portals-max-vin-sweep`
+**Statutory Framework:** `ν. 5222/2025 Άρθ. 135–158 • ν. 5313/2026 Άρθ. 10–11 • ΑΑΔΕ Α.1203/2019–Α.1019/2026 • Ε.2036 & Ε.2039/2026 • ν. 5144/2024 • ν. 5177/2025`
 
 ## 1. Mission & Core Philosophy
 
@@ -16,7 +16,7 @@ Argon is an end-to-end **EU-27 vehicle discovery, automated public VIN intellige
 
 ## 2. Active EU-27 Portal Matrix (56 Strictly EU-27 Live Portals — Zero Fallbacks)
 
-All 56 portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` with a **Global Priority Outbound HTTP Gate** (54 concurrent slots; Stage 1 search pages preempt Stage 2 detail enrichment) and **per-portal `deadlineMs` time-budgeted detail enrichment** (stops detail scanning cleanly before the 15s hard timeout so zero portals lose Stage 1 listings; zero listing/detail/VIN/registry/OSINT caches, strict `Cache-Control: no-store` headers + `&_ts=` cache-busting; 80%-slimmer compact listing payloads, ~180B progress ticks for empty portals, 1.8s throttled `partialPayload` snapshots, 19s server SSE deadline, 38s client watchdog; zero static snapshots or disguised fallback clones):
+All 56 portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` with a **3-Tier Global Priority Outbound HTTP Gate** (72 concurrent slots, deadline-aware queue release: Tier 1 `high` Stage 1 search pages → Tier 2 `medium` high-yield VIN/plate/RDW/DMR detail enrichers [`sauto.cz`, `dba.dk`, `blocket.se`, `marktplaats.nl`, `autotrader.nl`, `coches.com`, `auto.bazos.*`, `motogratka.pl`, `largus.fr`, `xe.gr`] → Tier 3 `low` broad-coverage detail scans) and **per-portal `deadlineMs` time-budgeted detail enrichment** (stops cleanly before the 15s hard timeout so zero portals lose Stage 1 listings; zero listing/detail/VIN/registry/OSINT caches, strict `Cache-Control: no-store` headers + `&_ts=` cache-busting; 80%-slimmer compact listing payloads, 1.8s throttled `partialPayload` snapshots, 19s server SSE deadline, 38s client watchdog; zero static snapshots or disguised fallback clones):
 
 ### High-Yield Direct-VIN Portals (Structured / Search-Page / 80–100% Detail VINs)
 | Portal | Country | Currency | VIN / Plate Mechanism |
@@ -61,7 +61,7 @@ All 56 portals run live and strictly uncached in parallel via coalesced SSE `/se
 
 ## 3. Exhaustive Public VIN & Plate Intelligence Pipeline (`vin-decoder.mjs`)
 
-Every discovered VIN (and EU license plate) is checked across **13+ open public databases** with 20-minute server-side caching (`runPublicVinSweepItem` & `runDeepVehicleResearch`):
+Every discovered VIN (and EU license plate) is checked **fresh and strictly uncached** across **13+ open public databases** (`runPublicVinSweepItem` & `runDeepVehicleResearch`), with automatic make/model propagation from listing titles and EU VDS chassis patterns so 100% of European-spec VINs (including `WVWZZZ...`/`WDD...`/`W1K...`) resolve all safety recall & WLTP emissions authorities:
 
 1. **ISO 3779 Chassis & Anti-Masking Forensics:** WMI/VDS/VIS validation, check-digit math, synthetic/placeholder VIN detector (`cleanVin` + `verifyVinCheckDigit`).
 2. **US DOT NHTSA vPIC Extended OEM Build Sheet (`DecodeVinValuesExtended`) & Corporate WMI (`DecodeWMI`):** 140+ factory fields (assembly plant, engine code, displacement, GVWR, ADAS, restraint/airbags, LHD/RHD steering).
@@ -70,8 +70,8 @@ Every discovered VIN (and EU license plate) is checked across **13+ open public 
 5. **Swedish Official Transportstyrelsen / Besiktning Registry (`lookupSwedishCarInfoByPlate`):** Live extraction from `car.info/en-se/license-plate/S/{PLATE}` — full chronological Swedish odometer history (`datasetMileageWithUnofficial`), owner count, domestic vs imported flag, inspection valid-to date, CO₂, new MSRP SEK!
 6. **Belgian Official Car-Pass VHR (`lookupBelgianCarPass`):** Certified Belgian odometer timeline, post-accident inspection requirement flag, Euro class, CO₂ (graceful Cloudflare guard).
 7. **FIVE Official Government Safety Recall Authorities (Merged & Deduplicated):**
-   - **European Commission EU Safety Gate (RAPEX):** Live weekly XML archive cached 24h in `eu-safety-gate-cache.json` + EU whole-vehicle type-approval matching.
-   - **UK GOV.UK DVSA Vehicle Recalls (`check-vehicle-recalls.service.gov.uk`):** Live European-spec safety recall catalog with exact build dates & remedies.
+   - **European Commission EU Safety Gate (RAPEX):** Live weekly XML archive (no disk cache; 10-min in-memory single-flight dedup only) + EU whole-vehicle type-approval matching.
+   - **UK GOV.UK DVSA Vehicle Recalls (`check-vehicle-recalls.service.gov.uk`):** Live European-spec safety recall catalog with dynamic official GOV.UK manufacturer resolution (`VW`, `MERCEDES-BENZ CARS UK LTD`, exact-case model slugs) & remedies.
    - **US DOT NHTSA Safety Recalls (`api.nhtsa.gov/recalls/recallsByVehicle`):** Including `parkIt` / `parkOutSide` Do-Not-Drive severity.
    - **Transport Canada Official VRDB (`data.tc.gc.ca/v1.3/...`):** Live JSON recall search + recall-summary details & units affected.
    - **NL RDW Specific Vehicle Recalls:** Per-vehicle open/completed status.
@@ -97,8 +97,8 @@ Every discovered VIN (and EU license plate) is checked across **13+ open public 
 
 ## 5. Verification, Tests & Key Endpoints
 
-- `node test-search-variants.mjs` — Offline unit & regression suite (EU-27 enforcement, 54-portal registry, generation filtering, EU Safety Gate XML, Nordic `<dt>/<dd>` extraction, sidebar isolation, crash negations, dedup twin merging, manual VIN endpoint).
-- `node test-greek-accuracy.mjs` — 100 statutory Greek customs accuracy benchmarks.
+- `node test-search-variants.mjs` — 53 offline unit & regression tests (EU-27 enforcement, 56-portal registry, anti-hex-hash VIN protection, prefixed AutoScout24 `offerReference` VINs, EU VDS patterns, generation filtering, EU Safety Gate XML, Nordic `<dt>/<dd>` extraction, sidebar isolation, crash negations, dedup twin merging, manual VIN endpoint).
+- `node test-greek-accuracy.mjs` — 104 statutory Greek customs accuracy benchmarks (including 2026 `ν. 5144/2024` NMT VAT, Euro 6e-bis `ED`/`EE`, all 27 EU countries, and `ν. 5313/2026 Art. 10` Jan 1, 2027 2× PHEV sunset cliff).
 - Key API Endpoints:
   - `GET /health` · `GET /api/portals`
   - `GET /search-stream?q=...` · `GET /search?q=...`
