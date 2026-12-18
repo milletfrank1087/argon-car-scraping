@@ -4497,7 +4497,7 @@ export async function runDeepVehicleResearch({
     {
       id: 'eu_kba_nhtsa_recalls',
       index: 9,
-      name: 'Global Govt Safety Recalls & Crash Tests (EU RAPEX · UK DVSA · US NHTSA · CA VRDB · AU Recalls · Euro NCAP)',
+      name: 'Global Govt Safety Recalls & Crash Tests (DE KBA · EU RAPEX · UK DVSA · NHTSA · CA VRDB · AU Recalls · Euro NCAP)',
       category: 'Recalls & Homologation',
       status:
         vinDossier?.criticalDoNotDriveRecallsCount > 0 || rdw?.openRecallIndicator
@@ -4532,7 +4532,7 @@ export async function runDeepVehicleResearch({
             ]
               .filter(Boolean)
               .join(' · ')
-          : 'Zero active EU Safety Gate / UK DVSA / NL RDW / US NHTSA / Transport Canada / Australian Dept. of Infrastructure safety recalls matched.',
+          : 'Zero active DE KBA / EU Safety Gate / UK DVSA / NL RDW / US NHTSA / Transport Canada / Australian Dept. of Infrastructure safety recalls matched.',
     },
     {
       id: 'eu_national_registries_live',
@@ -4896,7 +4896,7 @@ export async function runDeepVehicleResearch({
         dateLabel: String(r.reportDate).slice(0, 10),
         source: r.authority || 'Safety Recall',
         kind: 'recall',
-        severity: r.parkIt || r.parkOutSide || r.openRecall || r.criticalSafetyGate ? 'danger' : 'warn',
+        severity: r.parkIt || r.parkOutSide || r.openRecall || r.criticalSafetyGate || r.criticalKba ? 'danger' : 'warn',
         title: `${r.campaignNumber}: ${String(r.component || '').slice(0, 68)}`,
         detail: String(r.summary || r.remedy || '').slice(0, 160),
       });
@@ -5251,6 +5251,217 @@ export async function lookupEuSafetyGateRecalls({ make = '', model = '', modelYe
     });
   }
   return hits.slice(0, 12);
+}
+
+let germanKbaMemoryCatalog = null;
+let germanKbaFetchPromise = null;
+
+function parseGermanKbaCsv(csvText = '') {
+  if (!csvText || typeof csvText !== 'string') return [];
+  const rows = [];
+  let row = [];
+  let cur = '';
+  let inQ = false;
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (ch === '"') {
+      if (inQ && csvText[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQ = !inQ;
+      }
+    } else if (ch === ';' && !inQ) {
+      row.push(cur);
+      cur = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQ) {
+      if (ch === '\r' && csvText[i + 1] === '\n') i++;
+      row.push(cur);
+      cur = '';
+      if (row.length >= 6) rows.push(row);
+      row = [];
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur || row.length >= 6) {
+    row.push(cur);
+    rows.push(row);
+  }
+  if (rows.length < 2) return [];
+  // Skip header row: KBA-Referenznummer;Rückrufcode des Herstellers;Veröffentlichungsdatum;Marke;Modell;Mangelbezeichnung;Produktionszeitraum von;Produktionszeitraum bis;Hotline;Rückrufseite;Mangelbeschreibung;Titel;Beschreibung Maßnahme;Eingrenzung;Vorfälle;Anzahl WW;Anzahl DE;Überwachung
+  const out = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const refNr = String(r[0] || '').trim();
+    const marke = String(r[3] || '').trim();
+    const modell = String(r[4] || '').trim();
+    if (!refNr || !marke || !modell) continue;
+    const oemCode = String(r[1] || '').trim();
+    const pubDate = String(r[2] || '').trim();
+    const shortDefect = String(r[5] || '').trim();
+    const prodFrom = String(r[6] || '').trim();
+    const prodTo = String(r[7] || '').trim();
+    const hotline = String(r[8] || '').trim();
+    const recallUrl = String(r[9] || '').trim();
+    const defectDesc = String(r[10] || '').trim();
+    const measureTitle = String(r[11] || '').trim();
+    const measureDesc = String(r[12] || '').trim();
+    const scopeNote = String(r[13] || '').trim();
+    const incidents = String(r[14] || '').trim();
+    const unitsWw = String(r[15] || '').trim();
+    const unitsDe = String(r[16] || '').trim();
+    const monitoring = String(r[17] || '').trim();
+    out.push({
+      refNr,
+      oemCode: oemCode && oemCode !== 'keine Angabe' && oemCode !== 'N/A' ? oemCode : null,
+      pubDate,
+      marke,
+      modell,
+      shortDefect,
+      prodFrom: /^\d{4}$/.test(prodFrom) ? Number(prodFrom) : null,
+      prodTo: /^\d{4}$/.test(prodTo) ? Number(prodTo) : null,
+      hotline: hotline && hotline !== 'keine' && hotline !== 'N/A' ? hotline : null,
+      recallUrl: recallUrl && /^https?:\/\//i.test(recallUrl) ? recallUrl : null,
+      defectDesc: defectDesc && defectDesc !== 'N/A' ? defectDesc : shortDefect,
+      measureTitle: measureTitle && measureTitle !== 'N/A' ? measureTitle : null,
+      measureDesc: measureDesc && measureDesc !== 'N/A' ? measureDesc : null,
+      scopeNote: scopeNote && scopeNote !== 'N/A' ? scopeNote : null,
+      incidents: incidents && incidents !== 'N/A' ? incidents : null,
+      unitsWw: unitsWw && unitsWw !== 'N/A' ? unitsWw : null,
+      unitsDe: unitsDe && unitsDe !== 'N/A' ? unitsDe : null,
+      monitoring: monitoring && monitoring !== 'N/A' ? monitoring : null,
+    });
+  }
+  return out;
+}
+
+async function getGermanKbaRecallRecords() {
+  try {
+    // Lightweight live freshness check against KBA export statistics (~250ms)
+    const { ok: stOk, data: stats } = await fetchJsonWithTimeout(
+      'https://www.kba-online.de/rrdb/buerger/api/rueckruf/export/statistics',
+      { headers: { Accept: 'application/json', 'User-Agent': PUBLIC_SWEEP_UA } },
+      1800
+    );
+    const liveLastUpdated = stOk && stats?.lastUpdated ? String(stats.lastUpdated) : null;
+    if (germanKbaMemoryCatalog && liveLastUpdated && germanKbaMemoryCatalog.lastUpdated === liveLastUpdated) {
+      return germanKbaMemoryCatalog.records;
+    }
+    if (germanKbaFetchPromise) return germanKbaFetchPromise;
+
+    const work = (async () => {
+      try {
+        const { ok, text } = await fetchTextWithTimeout(
+          'https://www.kba-online.de/rrdb/buerger/api/rueckruf/export?format=csv&type=cars',
+          { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'text/csv,application/octet-stream,*/*' } },
+          9500
+        );
+        if (ok && text && text.includes('KBA-Referenznummer')) {
+          const records = parseGermanKbaCsv(text);
+          if (records.length > 0) {
+            germanKbaMemoryCatalog = {
+              loadedAt: Date.now(),
+              lastUpdated: liveLastUpdated || new Date().toISOString().slice(0, 10),
+              records,
+            };
+            return records;
+          }
+        }
+      } catch {}
+      return germanKbaMemoryCatalog?.records || [];
+    })();
+
+    let kbaGuard = null;
+    germanKbaFetchPromise = Promise.race([
+      work,
+      new Promise((resolve) => {
+        kbaGuard = setTimeout(() => resolve(germanKbaMemoryCatalog?.records || []), 10500);
+      }),
+    ]).finally(() => {
+      if (kbaGuard) clearTimeout(kbaGuard);
+      germanKbaFetchPromise = null;
+    });
+    return germanKbaFetchPromise;
+  } catch {
+    return germanKbaMemoryCatalog?.records || [];
+  }
+}
+
+export function prewarmGermanKbaRecalls() {
+  getGermanKbaRecallRecords().catch(() => {});
+}
+
+/**
+ * Matches German Federal Motor Transport Authority (Kraftfahrt-Bundesamt — KBA) OpenData recalls
+ * from `kba-online.de` (8,000+ official OEM safety recalls under Datenlizenz Deutschland, zero Altcha/CAPTCHA).
+ */
+export async function lookupGermanKbaRecalls({ make = '', model = '', modelYear = null, maxWaitMs = 1800 } = {}) {
+  const normMake = normalizeMakeAlias(make);
+  const rawModel = String(model || '').trim();
+  const modelToken = rawModel.split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
+  if (!normMake || !modelToken || modelToken.length < 2) return [];
+
+  let waitTimer = null;
+  const all = await Promise.race([
+    getGermanKbaRecallRecords(),
+    new Promise((resolve) => {
+      waitTimer = setTimeout(() => resolve(germanKbaMemoryCatalog?.records || []), maxWaitMs);
+    }),
+  ]);
+  if (waitTimer) clearTimeout(waitTimer);
+  if (!Array.isArray(all) || all.length === 0) return [];
+
+  const makeRe =
+    normMake === 'VOLKSWAGEN'
+      ? /\b(?:vw|volkswagen)\b/i
+      : normMake === 'MERCEDES-BENZ'
+        ? /\bmercedes(?:-benz)?|daimler\b/i
+        : normMake === 'CITROEN'
+          ? /\bcitro[eë]n\b/i
+          : normMake === 'SKODA'
+            ? /\b[sš]koda\b/i
+            : normMake === 'LAND ROVER'
+              ? /\bland\s*rover\b/i
+              : new RegExp(`\\b${normMake.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+
+  const modelCandidates = [modelToken];
+  const clsM = rawModel.match(/\b([ABCEGMSV]|CLA|CLS|GLA|GLB|GLC|GLE|GLS)-?(?:Class|Klasse)\b/i);
+  if (clsM) modelCandidates.push(`${clsM[1]}-KLASSE`, `${clsM[1]}-CLASS`);
+  const serM = rawModel.match(/\b([1-8])[\s-]*(?:Series|er)\b/i);
+  if (serM) modelCandidates.push(`${serM[1]}ER`, `${serM[1]}ER REIHE`, `${serM[1]}ER-REIHE`);
+  const modelRe = new RegExp(
+    `(?:^|[^a-z0-9])(?:${[...new Set(modelCandidates)].map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?:[^a-z0-9]|$)`,
+    'i'
+  );
+
+  const yNum = modelYear ? Number(modelYear) : null;
+  const hits = [];
+  for (const r of all) {
+    if (!makeRe.test(r.marke)) continue;
+    if (!modelRe.test(r.modell)) continue;
+    if (yNum) {
+      if (r.prodFrom && yNum < r.prodFrom - 1) continue;
+      if (r.prodTo && yNum > r.prodTo + 1) continue;
+    }
+    hits.push({
+      campaignNumber: `KBA ${r.refNr}${r.oemCode ? ` (${r.oemCode})` : ''}`,
+      authority: 'DE KBA (Federal Motor Transport Authority)',
+      reportDate: r.pubDate || null,
+      component: `${r.marke} ${r.modell}${r.prodFrom || r.prodTo ? ` (${r.prodFrom || '?'}–${r.prodTo || 'ongoing'})` : ''}`,
+      summary: r.defectDesc || r.shortDefect || '',
+      consequence: r.shortDefect || null,
+      remedy: r.measureDesc || r.measureTitle || null,
+      unitsAffected: r.unitsDe || r.unitsWw ? `DE: ${r.unitsDe || '—'} · WW: ${r.unitsWw || '—'}` : null,
+      url: r.recallUrl || 'https://www.kba-online.de/rrdb/buerger/',
+      parkIt: false,
+      parkOutSide: false,
+      criticalKba: /brand|feuer|fire|airbag|lenk|brems|brake|gurt|unfall|ausfall|lebensgefahr/i.test(
+        `${r.shortDefect} ${r.defectDesc}`
+      ),
+    });
+  }
+  return hits.sort((a, b) => String(b.reportDate || '').localeCompare(String(a.reportDate || ''))).slice(0, 12);
 }
 
 /**
@@ -6172,6 +6383,7 @@ export async function buildFreeVinHistoryDossier({
   let wmiRegistration = null;
   let ademeSpecs = null;
   let euSafetyGateCount = 0;
+  let deKbaRecallsCount = 0;
   let ukDvsaRecallsCount = 0;
   let transportCanadaRecallsCount = 0;
   let auRecallsCount = 0;
@@ -6195,6 +6407,15 @@ export async function buildFreeVinHistoryDossier({
           if (sgHits.length > 0) {
             euSafetyGateCount = sgHits.length;
             recalls.push(...sgHits);
+          }
+        } catch {}
+      })(),
+      (async () => {
+        try {
+          const kbaHits = await lookupGermanKbaRecalls({ make: mMake, model: mModel, modelYear: mYear, maxWaitMs: 1800 });
+          if (kbaHits.length > 0) {
+            deKbaRecallsCount = kbaHits.length;
+            recalls.push(...kbaHits);
           }
         } catch {}
       })(),
@@ -6806,7 +7027,7 @@ export async function buildFreeVinHistoryDossier({
         dateLabel: String(r.reportDate).slice(0, 10),
         source: r.authority || 'Safety Recall',
         kind: 'recall',
-        severity: r.parkIt || r.parkOutSide || r.openRecall || r.criticalSafetyGate ? 'danger' : 'warn',
+        severity: r.parkIt || r.parkOutSide || r.openRecall || r.criticalSafetyGate || r.criticalKba ? 'danger' : 'warn',
         title: `${r.campaignNumber}: ${String(r.component || '').slice(0, 60)}`,
         detail: String(r.summary || r.remedy || '').slice(0, 140),
       });
@@ -6850,6 +7071,7 @@ export async function buildFreeVinHistoryDossier({
     epaTelemetry,
     ademeSpecs,
     euSafetyGateCount,
+    deKbaRecallsCount,
     ukDvsaRecallsCount,
     transportCanadaRecallsCount,
     auRecallsCount,
@@ -7017,6 +7239,7 @@ export async function runPublicVinSweepItem({
     { id: 'ro_police_stolen', name: 'Romanian National Police Stolen VIN', status: vinDossier?.roPoliceStolen?.stolen ? 'ALERT' : vinDossier?.roPoliceStolen?.checked ? 'CLEAN' : 'SKIPPED' },
     { id: 'si_avtolog', name: 'Slovenia Govt OPSI / Avtolog + SI Police', status: vinDossier?.siAvtologRegistry ? (vinDossier.siAvtologRegistry.isStolen || vinDossier.siAvtologRegistry.isAnomalous ? 'ALERT' : 'MATCHED') : resolvedVin ? 'NO_SI_REG' : 'SKIPPED' },
     { id: 'eu_safety_gate', name: 'EU Safety Gate (RAPEX)', status: (vinDossier?.euSafetyGateCount || 0) > 0 ? 'INFO' : 'CLEAN' },
+    { id: 'de_kba', name: 'German Govt KBA Recalls (8,000+)', status: (vinDossier?.deKbaRecallsCount || 0) > 0 ? 'INFO' : 'CLEAN' },
     { id: 'uk_dvsa', name: 'UK DVSA (EU-Spec Recalls)', status: (vinDossier?.ukDvsaRecallsCount || 0) > 0 ? 'INFO' : 'CLEAN' },
     { id: 'nhtsa_recalls_odi', name: 'US NHTSA Recalls + ODI + NCAP', status: criticalRecalls > 0 ? 'ALERT' : recallsCount > 0 ? 'INFO' : 'CLEAN' },
     { id: 'tc_recalls', name: 'Transport Canada VRDB Recalls', status: (vinDossier?.transportCanadaRecallsCount || 0) > 0 ? 'INFO' : 'CLEAN' },

@@ -40,6 +40,8 @@ import {
   lookupGreekOpenCarByPlate,
   lookupCopartGlobalByVin,
   prewarmEuSafetyGate,
+  lookupGermanKbaRecalls,
+  prewarmGermanKbaRecalls,
 } from './vin-decoder.mjs';
 
 const tests = [];
@@ -779,8 +781,12 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 live portals (61 total, zero UK/CH/NO, incl. LT/LV/FI/SI/SE additions)', () => {
-  assert.equal(PORTAL_CATALOG.length, 61);
+test('PORTAL_CATALOG registers strictly EU-27 live portals covering all 27 Member States (68 total, zero UK/CH/NO)', () => {
+  assert.equal(PORTAL_CATALOG.length, 68);
+  const coveredCountries = new Set(PORTAL_CATALOG.map((p) => p.country).filter((c) => c !== 'EU'));
+  for (const cc of EU27_COUNTRY_CODES) {
+    assert.ok(coveredCountries.has(cc), `EU-27 Member State missing direct portal coverage: ${cc}`);
+  }
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'xe.gr' && p.country === 'GR'), 'Missing live Greek xe.gr portal');
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'kleinanzeigen.de' && p.country === 'DE'), 'Missing live kleinanzeigen.de portal');
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autotalli.com' && p.country === 'FI'), 'Missing live Finnish autotalli.com portal');
@@ -788,6 +794,13 @@ test('PORTAL_CATALOG registers strictly EU-27 live portals (61 total, zero UK/CH
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'ss.com' && p.country === 'LV'), 'Missing live Latvian ss.com portal');
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'doberavto.si' && p.country === 'SI'), 'Missing live Slovenian doberavto.si portal');
   assert.ok(PORTAL_CATALOG.some((p) => p.id === 'bytbil.com' && p.country === 'SE'), 'Missing live Swedish bytbil.com portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autodiiler.ee' && p.country === 'EE'), 'Missing live Estonian autodiiler.ee portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'windsor.ie' && p.country === 'IE'), 'Missing live Irish windsor.ie portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'auto.lu' && p.country === 'LU'), 'Missing live Luxembourgish auto.lu portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'cars.com.mt' && p.country === 'MT'), 'Missing live Maltese cars.com.mt portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autotrader.com.cy' && p.country === 'CY'), 'Missing live Cypriot autotrader.com.cy portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'cars.bg' && p.country === 'BG'), 'Missing live Bulgarian cars.bg portal');
+  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'auti.hr' && p.country === 'HR'), 'Missing live Croatian auti.hr portal');
   for (const p of PORTAL_CATALOG) {
     assert.ok(p.country === 'EU' || EU27_COUNTRY_CODES.has(p.country), `Non-EU portal country: ${p.id} (${p.country})`);
     assert.ok(!/\.(?:co\.uk|uk|ch|no)$/i.test(p.id), `Non-EU portal domain: ${p.id}`);
@@ -945,12 +958,14 @@ test('decodeVin fastLocal resolves EU VDS patterns (VW Golf, Mercedes C-Class, C
 
 test('worldwide VIN intelligence lookup modules handle invalid/empty inputs cleanly without throwing', async () => {
   assert.equal(typeof prewarmEuSafetyGate, 'function');
+  assert.equal(typeof prewarmGermanKbaRecalls, 'function');
   assert.equal(await lookupSloveniaAvtologByVin(''), null);
   assert.equal(await lookupSloveniaAvtologByVin('INVALID'), null);
   assert.equal(await lookupRomaniaPoliceStolenByVin(''), null);
   assert.equal(await lookupRomaniaPoliceStolenByVin('INVALID'), null);
   assert.equal(await lookupEuroNcapRating({ make: '', model: '' }), null);
   assert.deepEqual(await lookupAustraliaVehicleRecalls({ make: '', model: '' }), []);
+  assert.deepEqual(await lookupGermanKbaRecalls({ make: '', model: '' }), []);
   assert.equal(await lookupGreekOpenCarByPlate('', { country: 'GR' }), null);
   assert.equal(await lookupGreekOpenCarByPlate('AB1234', { country: 'DE' }), null);
   assert.deepEqual(await lookupCopartGlobalByVin('INVALID'), []);
