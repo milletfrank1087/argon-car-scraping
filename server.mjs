@@ -28,6 +28,7 @@ import {
   lookupBelgianCarPass,
   lookupDanishDmrByVinOrPlate,
   lookupSwedishCarInfoByPlate,
+  prewarmEuSafetyGate,
   scanHtmlForVinAndSpecs,
   extractVinsFromText,
   detectDamagedOrSalvage,
@@ -6898,16 +6899,27 @@ if (isMainModule && cliQuery) {
       }
 
       if (reqUrl.pathname === '/api/decode-vin') {
+        res.setHeader('Cache-Control', 'no-store');
         const vin = reqUrl.searchParams.get('vin') || '';
         const licensePlate = reqUrl.searchParams.get('plate') || '';
         const fallbackYear = reqUrl.searchParams.get('year') ? Number(reqUrl.searchParams.get('year')) : null;
-        const dossier = await buildFreeVinHistoryDossier({
-          vin,
-          licensePlate,
-          country: reqUrl.searchParams.get('country') || '',
-          fallbackYear,
-          activeListings: latestAggregatedListings,
-        });
+        let decodeGuard = null;
+        const dossier = await Promise.race([
+          buildFreeVinHistoryDossier({
+            vin,
+            licensePlate,
+            country: reqUrl.searchParams.get('country') || '',
+            fallbackYear,
+            activeListings: latestAggregatedListings,
+          }),
+          new Promise((resolve) => {
+            decodeGuard = setTimeout(
+              () => resolve({ ok: false, error: 'VIN registry lookup timed out — please retry.' }),
+              11500
+            );
+          }),
+        ]);
+        if (decodeGuard) clearTimeout(decodeGuard);
         res.writeHead(dossier.ok ? 200 : 400);
         res.end(JSON.stringify(dossier, null, 2));
         return;
@@ -6996,6 +7008,7 @@ if (isMainModule && cliQuery) {
       }
 
       if (reqUrl.pathname === '/api/vin-sweep') {
+        res.setHeader('Cache-Control', 'no-store');
         let targets = [];
         if (req.method === 'POST') {
           const chunks = [];
@@ -7104,7 +7117,7 @@ if (isMainModule && cliQuery) {
             completed++;
             if (sweep.salvageCount > 0 || sweep.verdictLevel === 'CRITICAL') salvageAlerts++;
             if ((sweep.recallsCount || 0) > 0) recallHits++;
-            if (sweep.rdwMatched || sweep.dkDmrMatched || sweep.seMatched || sweep.carPassMatched) registryMatches++;
+            if (sweep.rdwMatched || sweep.dkDmrMatched || sweep.siAvtologMatched || sweep.seMatched || sweep.carPassMatched) registryMatches++;
             sendEvt('sweep_item', {
               key: t.vin ? `vin:${t.vin.toUpperCase()}` : `plate:${t.country || ''}:${String(t.licensePlate || t.plate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase()}`,
               itemId: t.id || null,
@@ -7125,6 +7138,7 @@ if (isMainModule && cliQuery) {
                 ownerComplaintsCount: sweep.ownerComplaintsCount,
                 rdwMatched: sweep.rdwMatched,
                 dkDmrMatched: sweep.dkDmrMatched,
+                siAvtologMatched: sweep.siAvtologMatched,
                 seMatched: sweep.seMatched,
                 carPassMatched: sweep.carPassMatched,
                 sourcesCheckedCount: sweep.sourcesCheckedCount,
@@ -7147,6 +7161,7 @@ if (isMainModule && cliQuery) {
       }
 
       if (reqUrl.pathname === '/api/deep-research') {
+        res.setHeader('Cache-Control', 'no-store');
         const vin = reqUrl.searchParams.get('vin') || '';
         const licensePlate = reqUrl.searchParams.get('plate') || '';
         const targetUrl = reqUrl.searchParams.get('url') || '';
@@ -7170,22 +7185,29 @@ if (isMainModule && cliQuery) {
             licensePlate,
           };
         }
-        if (!context && (targetUrl || vin)) {
-          ensureWarmSessions().catch(() => {});
-        }
         const openRouterKey = reqUrl.searchParams.get('openRouterKey') || process.env.OPENROUTER_API_KEY || '';
         const openRouterModel = reqUrl.searchParams.get('openRouterModel') || 'deepseek/deepseek-v4.1-flash';
-        const report = await runDeepVehicleResearch({
-          vin,
-          licensePlate,
-          url: targetUrl,
-          item: itemObj,
-          activeListings: latestAggregatedListings,
-          browserContext: context,
-          openRouterKey,
-          openRouterModel,
-        });
-        res.writeHead(200);
+        let researchGuard = null;
+        const report = await Promise.race([
+          runDeepVehicleResearch({
+            vin,
+            licensePlate,
+            url: targetUrl,
+            item: itemObj,
+            activeListings: latestAggregatedListings,
+            browserContext: null,
+            openRouterKey,
+            openRouterModel,
+          }),
+          new Promise((resolve) => {
+            researchGuard = setTimeout(
+              () => resolve({ ok: false, error: 'Worldwide VIN history scan exceeded 12s deadline — click Re-Scan Sources to retry.' }),
+              12000
+            );
+          }),
+        ]);
+        if (researchGuard) clearTimeout(researchGuard);
+        res.writeHead(report?.ok ? 200 : 504);
         res.end(JSON.stringify({ ...report, report }, null, 2));
         return;
       }
@@ -7594,6 +7616,7 @@ if (isMainModule && cliQuery) {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[Server] ${PORTAL_CATALOG.length}-Marketplace EU Dashboard & Greek Customs Calculator live at http://0.0.0.0:${PORT}`);
     refreshLiveFxRates(true).catch(() => {});
+    prewarmEuSafetyGate();
     const isCloudLinux = process.platform === 'linux' && !process.env.DISPLAY;
     if (!isCloudLinux) {
       ensureWarmSessions().catch((err) => {

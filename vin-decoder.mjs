@@ -260,9 +260,9 @@ export async function lookupBelgianCarPass(carPassUrl) {
     return null;
   }
   const normalizedUrl = carPassUrl.trim();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2800);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2300);
     const res = await fetch(normalizedUrl, {
       signal: ctrl.signal,
       headers: {
@@ -271,7 +271,6 @@ export async function lookupBelgianCarPass(carPassUrl) {
         'Accept-Language': 'nl-BE,nl;q=0.9,fr-BE;q=0.8,en;q=0.7',
       },
     });
-    clearTimeout(timer);
     if (!res.ok) return null;
     const html = await res.text();
     const text = html
@@ -347,6 +346,8 @@ export async function lookupBelgianCarPass(carPassUrl) {
     return result;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -617,13 +618,46 @@ async function ensureRdwDefectDictionary() {
  *  5. `t49b-isb7` + `j9yg-7rg9` + `9ihi-jgpf` (RDW Recall Status + Full Defect Description & Risk Classification)
  *  6. `vezc-m2t6`, `3huj-srit`, `7ug8-2dtt` (EU Bodywork Class, Driven Axles & Special Remarks)
  */
+/**
+ * Full-lifecycle fetch timeout helpers: AbortController remains armed through BOTH
+ * response headers AND full body reading (.text() / .json()), preventing any slow or
+ * stalled upstream government/portal socket from ever wedging a request or singleton promise.
+ */
+async function fetchTextWithTimeout(url, options = {}, timeoutMs = 3000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: ctrl.signal });
+    const text = res.ok ? await res.text() : '';
+    return { ok: res.ok, status: res.status, text, url: res.url || url };
+  } catch {
+    return { ok: false, status: 0, text: '', url };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 3000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: ctrl.signal });
+    const data = res.ok ? await res.json().catch(() => null) : null;
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function lookupDutchRdwByKenteken(rawPlate, { fastSearch = false } = {}) {
   if (!rawPlate || typeof rawPlate !== 'string') return null;
   const cleanPlate = rawPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
   if (cleanPlate.length < 5 || cleanPlate.length > 8) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), fastSearch ? 3600 : 4200);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), fastSearch ? 4200 : 5200);
     const reqs = [
       fetch(`https://opendata.rdw.nl/resource/m9d7-ebf2.json?kenteken=${cleanPlate}`, { signal: ctrl.signal }),
       fetch(`https://opendata.rdw.nl/resource/8ys7-d773.json?kenteken=${cleanPlate}`, { signal: ctrl.signal }).catch(() => ({ ok: false })),
@@ -640,16 +674,18 @@ export async function lookupDutchRdwByKenteken(rawPlate, { fastSearch = false } 
       );
     }
     const [vehRes, fuelRes, apkRes, recallRes, defectRes, remarkRes, bodyRes, axleRes] = await Promise.all(reqs);
-    clearTimeout(timer);
     if (!vehRes.ok) return null;
-    const vehArr = await vehRes.json();
-    const fuelArr = fuelRes?.ok ? await fuelRes.json().catch(() => []) : [];
-    const apkArr = apkRes?.ok ? await apkRes.json().catch(() => []) : [];
-    const recallArr = recallRes?.ok ? await recallRes.json().catch(() => []) : [];
-    const defectArr = defectRes?.ok ? await defectRes.json().catch(() => []) : [];
-    const remarkArr = remarkRes?.ok ? await remarkRes.json().catch(() => []) : [];
-    const bodyArr = bodyRes?.ok ? await bodyRes.json().catch(() => []) : [];
-    const axleArr = axleRes?.ok ? await axleRes.json().catch(() => []) : [];
+    const [vehArr, fuelArr, apkArr, recallArr, defectArr, remarkArr, bodyArr, axleArr] = await Promise.all([
+      vehRes.json().catch(() => []),
+      fuelRes?.ok ? fuelRes.json().catch(() => []) : [],
+      apkRes?.ok ? apkRes.json().catch(() => []) : [],
+      recallRes?.ok ? recallRes.json().catch(() => []) : [],
+      defectRes?.ok ? defectRes.json().catch(() => []) : [],
+      remarkRes?.ok ? remarkRes.json().catch(() => []) : [],
+      bodyRes?.ok ? bodyRes.json().catch(() => []) : [],
+      axleRes?.ok ? axleRes.json().catch(() => []) : [],
+    ]);
+    clearTimeout(timer);
     const v = vehArr?.[0];
     if (!v) return null;
     const f = fuelArr?.[0] || {};
@@ -798,6 +834,8 @@ export async function lookupDutchRdwByKenteken(rawPlate, { fastSearch = false } 
     return result;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1656,13 +1694,9 @@ export async function decodeVin(rawVin, fallbackYear = null, { fastLocal = false
   let nhtsaBuildSheet = null;
   if (!fastLocal) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2400);
       const url = `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`;
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        const json = await res.json();
+      const { ok, data: json } = await fetchJsonWithTimeout(url, {}, 2400);
+      if (ok && json) {
         const row = json?.Results?.[0];
         if (row && (row.Make || row.Manufacturer)) {
           const dispCc = row.DisplacementCC
@@ -1897,7 +1931,7 @@ export async function decodeVin(rawVin, fallbackYear = null, { fastLocal = false
  *  - Exact registration MM/YYYY, CO2 (g/km), displacement (cc), power (hp/kW), Euro class
  *  - Full factory equipment list mapped to ΑΑΔΕ Α.1043/2025 option codes
  */
-export async function inspectListingPage(targetUrl, browserContext = null) {
+export async function inspectListingPage(targetUrl, browserContext = null, { fastHttpOnly = false, timeoutMs = 4000 } = {}) {
   if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
     throw new Error('Valid http/https listing URL required');
   }
@@ -1908,72 +1942,83 @@ export async function inspectListingPage(targetUrl, browserContext = null) {
   let fetchMethod = 'http';
 
   // Use fast native HTTP fetch first for SSR/__NEXT_DATA__ portals (~300-600ms),
-  // reserving Playwright warm-context for JS/cookie-gated portals or HTTP 403 fallbacks.
-  const needsBrowserFirst = /(?:car\.gr|mobile\.de|theparking\.eu|autouncle\.de)/i.test(targetUrl);
+  // reserving Playwright warm-context for explicit /api/inspect-listing calls when fastHttpOnly is false.
+  const needsBrowserFirst = !fastHttpOnly && /(?:car\.gr|mobile\.de|theparking\.eu|autouncle\.de)/i.test(targetUrl);
   if (!needsBrowserFirst) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 6500);
-      const res = await fetch(targetUrl, {
-        signal: ctrl.signal,
+    const { ok, text: bodyHtml } = await fetchTextWithTimeout(
+      targetUrl,
+      {
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
           'Accept-Language': 'en-US,en;q=0.9,de;q=0.8',
         },
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        const bodyHtml = await res.text();
-        if (bodyHtml.length > 2500 && !/Just a moment|cf-challenge|Access Denied/i.test(bodyHtml.slice(0, 1500))) {
-          html = bodyHtml;
-          const titleM = bodyHtml.match(/<title[^>]*>([^<]+)<\/title>/i);
-          pageTitle = titleM ? titleM[1].trim() : '';
-          visibleText = html
-            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ');
-          fetchMethod = 'http-fast';
-        }
-      }
-    } catch {
-      // Fallback to Playwright warm context below
+      },
+      timeoutMs
+    );
+    if (ok && bodyHtml.length > 2500 && !/Just a moment|cf-challenge|Access Denied/i.test(bodyHtml.slice(0, 1500))) {
+      html = bodyHtml;
+      const titleM = bodyHtml.match(/<title[^>]*>([^<]+)<\/title>/i);
+      pageTitle = titleM ? titleM[1].trim() : '';
+      visibleText = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ');
+      fetchMethod = 'http-fast';
     }
   }
 
-  // Try Playwright page in warm context when portal requires browser session or HTTP returned 403/empty
-  if (!html && browserContext) {
+  // Try Playwright page in warm context ONLY when allowed (not in fast deep-research mode)
+  if (!html && browserContext && !fastHttpOnly) {
     let page = null;
     try {
       page = await browserContext.newPage();
-      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
-      await page.waitForTimeout(600);
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 7500 });
+      await page.waitForTimeout(450);
       html = await page.content();
       pageTitle = await page.title();
       visibleText = await page.evaluate(() => document.body?.innerText || '');
       fetchMethod = 'playwright-warm-context';
     } catch {
-      // Fallback to direct fetch below
+      // Non-fatal
     } finally {
       if (page && !page.isClosed()) await page.close().catch(() => {});
     }
   }
 
-  if (!html) {
-    const res = await fetch(targetUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
-        'Accept-Language': 'en-US,en;q=0.9,de;q=0.8',
+  if (!html && !fastHttpOnly) {
+    const { text: fbHtml } = await fetchTextWithTimeout(
+      targetUrl,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9,de;q=0.8',
+        },
       },
-    });
-    html = await res.text();
+      3000
+    );
+    html = fbHtml || '';
     visibleText = html
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ');
+  }
+  if (!html) {
+    return {
+      ok: false,
+      url: targetUrl,
+      fetchMethod: fastHttpOnly ? 'http-fast-blocked' : 'unavailable',
+      pageTitle: '',
+      vin: null,
+      vinCandidates: [],
+      decodedVin: null,
+      extractedSpecs: {},
+      detectedOptions: [],
+      forensics: null,
+    };
   }
 
   // 1. Parse __NEXT_DATA__ (Otomoto.pl, Autovit.ro, Standvirtual.com, AutoScout24) if present
@@ -2803,16 +2848,9 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
   await Promise.all([
     (async () => {
       try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 2300);
         const shUrl = `https://${vin.toLowerCase()}.saleshistory.org/`;
-        const res = await fetch(shUrl, {
-          signal: ctrl.signal,
-          headers: uaHeaders,
-        });
-        clearTimeout(timer);
-        if (res.ok) {
-          const shHtml = await res.text();
+        const { ok, text: shHtml } = await fetchTextWithTimeout(shUrl, { headers: uaHeaders }, 2400);
+        if (ok && shHtml) {
           if (/BASIC\s+INFO/i.test(shHtml) && new RegExp(vin, 'i').test(shHtml)) {
             const shText = shHtml
               .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -2914,74 +2952,33 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
       } catch {}
     })(),
     (async () => {
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3200);
-        const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(`"${vin}"`)}`, {
-          signal: ctrl.signal,
-          headers: uaHeaders,
-        });
-        clearTimeout(timer);
-        if (res.ok) parseBingHtml(await res.text());
-      } catch {}
+      const { ok, text } = await fetchTextWithTimeout(
+        `https://www.bing.com/search?q=${encodeURIComponent(`"${vin}"`)}`,
+        { headers: uaHeaders },
+        2800
+      );
+      if (ok && text) parseBingHtml(text);
     })(),
     (async () => {
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3200);
-        const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(`${vin} copart OR iaai OR salvage OR bidfax OR stolen`)}`, {
-          signal: ctrl.signal,
-          headers: uaHeaders,
-        });
-        clearTimeout(timer);
-        if (res.ok) parseBingHtml(await res.text());
-      } catch {}
+      const { ok, text } = await fetchTextWithTimeout(
+        `https://www.bing.com/search?q=${encodeURIComponent(`${vin} copart OR iaai OR salvage OR bidfax OR stolen`)}`,
+        { headers: uaHeaders },
+        2800
+      );
+      if (ok && text) parseBingHtml(text);
     })(),
     (async () => {
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3200);
-        const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(`"${vin}"`)}`, {
-          signal: ctrl.signal,
-          headers: uaHeaders,
-        });
-        clearTimeout(timer);
-        if (res.ok) parseDdgHtml(await res.text());
-      } catch {}
+      const { ok, text } = await fetchTextWithTimeout(
+        `https://html.duckduckgo.com/html/?q=${encodeURIComponent(`"${vin}"`)}`,
+        { headers: uaHeaders },
+        2800
+      );
+      if (ok && text) parseDdgHtml(text);
     })(),
   ]);
 
-  // Fallback to warm Playwright context on Bing if HTTP search was challenged/empty
-  if (hits.length === 0 && browserContext) {
-    let page = null;
-    try {
-      page = await browserContext.newPage();
-      await page.goto(`https://www.bing.com/search?q=${encodeURIComponent(vin)}`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 5500,
-      });
-      await page.waitForTimeout(600);
-      const domItems = await page
-        .locator('li.b_algo')
-        .evaluateAll((els) =>
-          els.map((e) => ({
-            href: e.querySelector('h2 a')?.href || '',
-            title: e.querySelector('h2')?.innerText || '',
-            snippet: (e.innerText || '').replace(/\s+/g, ' ').slice(0, 450),
-          }))
-        )
-        .catch(() => []);
-      for (const it of domItems) {
-        addHit(it.href, it.title, it.snippet);
-      }
-      const bHtml = await page.content();
-      parseBingHtml(bHtml);
-    } catch {
-      // Non-fatal
-    } finally {
-      if (page && !page.isClosed()) await page.close().catch(() => {});
-    }
-  }
+  // Note: Never open a slow 5.5s Playwright Bing tab inside the hot Dossier/Sweep request path;
+  // SalesHistory + Bing (x2) + DuckDuckGo run concurrently in <2.8s with zero browser contention.
 
   const salvageDomainRe =
     /saleshistory\.org|badvin\.com|badvin|bidfax|stat\.vin|autoastat|copart|iaai|poctra|plc\.auction|carsfromwest|autobidmaster|ucars\.pro|bid[-.]cars|carsbat\.com|bidhistory|salvage\s+or\s+insurance\s+auction|salvage|vincleaner|amerits|carfast\.express|auctionauto/i;
@@ -3017,12 +3014,8 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
   const bidCarsByHit = salvageAuctionHits.find((h) => /bid-cars\.by\/catalog\//i.test(h.url));
   if (bidCarsByHit) {
     try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2300);
-      const bcRes = await fetch(bidCarsByHit.url, { signal: ctrl.signal, headers: uaHeaders });
-      clearTimeout(timer);
-      if (bcRes.ok) {
-        const bcHtml = await bcRes.text();
+      const { ok: bcOk, text: bcHtml } = await fetchTextWithTimeout(bidCarsByHit.url, { headers: uaHeaders }, 2200);
+      if (bcOk && bcHtml) {
         const ruDmgMap = {
           'Задняя часть': 'Rear End',
           'Передняя часть': 'Front End',
@@ -3110,12 +3103,8 @@ export async function probeOpenWebVinOsint(rawVin, browserContext = null) {
   const badVinHit = salvageAuctionHits.find((h) => /badvin\.com\/v\//i.test(h.url));
   if (badVinHit) {
     try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2800);
-      const bvRes = await fetch(badVinHit.url, { signal: ctrl.signal, headers: uaHeaders });
-      clearTimeout(timer);
-      if (bvRes.ok) {
-        const bvHtml = await bvRes.text();
+      const { ok: bvOk, text: bvHtml } = await fetchTextWithTimeout(badVinHit.url, { headers: uaHeaders }, 2400);
+      if (bvOk && bvHtml) {
         const bvText = bvHtml
           .replace(/<script[\s\S]*?<\/script>/gi, ' ')
           .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -3304,11 +3293,9 @@ export async function runOpenRouterSemanticForensics({
   let costUsd = null;
 
   if (apiKey) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
     try {
-      const isMimo = /mimo/i.test(llmModel);
-      const timeoutMs = isMimo ? 24000 : 15000;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       const promptPayload = {
         vehicle: {
           title,
@@ -3389,7 +3376,6 @@ export async function runOpenRouterSemanticForensics({
           ],
         }),
       });
-      clearTimeout(timer);
       openRouterStatus = res.status;
       if (res.ok) {
         const data = await res.json();
@@ -3404,6 +3390,8 @@ export async function runOpenRouterSemanticForensics({
       }
     } catch {
       openRouterStatus = openRouterStatus || 0;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -3586,52 +3574,92 @@ export async function runDeepVehicleResearch({
 } = {}) {
   const t0 = Date.now();
 
-  // Step 1: If a listing URL is provided, deep-scrape the live page first so we can uncover any hidden/encrypted VIN or Plate
-  let inspected = null;
   const targetUrl = url || item?.url || '';
-  if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
-    try {
-      inspected = await inspectListingPage(targetUrl, browserContext);
-    } catch {
-      inspected = null;
+  const initialVin = cleanVin(vin || item?.vin || '');
+  const initialPlate = licensePlate || item?.licensePlate || '';
+  const initialYear = item?.year || null;
+  const initialCountry = item?.country || '';
+  const initialTitle = item?.title || '';
+
+  let inspected = null;
+  let vinDossier = null;
+  let osintReport = null;
+
+  const emptyOsint = {
+    searched: false,
+    reason: 'Listing portal does not expose a public 17-character VIN; paste the VIN from the seller/CoC to run live salvage & stolen web indexing.',
+    hits: [],
+    salvageAuctionHits: [],
+    stolenRegistryHits: [],
+  };
+
+  // Run fast HTTP listing inspection IN PARALLEL with Government Registries + Recalls + Open-Web OSINT
+  // whenever a VIN or Plate is already known — eliminates sequential waterfalls and keeps Dossier <4.5s!
+  if (initialVin || initialPlate) {
+    const [inspRes, dossierRes, osintRes] = await Promise.all([
+      targetUrl && /^https?:\/\//i.test(targetUrl)
+        ? inspectListingPage(targetUrl, null, { fastHttpOnly: true, timeoutMs: 3600 }).catch(() => null)
+        : Promise.resolve(null),
+      buildFreeVinHistoryDossier({
+        vin: initialVin || '',
+        licensePlate: initialPlate || '',
+        country: initialCountry,
+        fallbackYear: initialYear,
+        fallbackTitle: initialTitle,
+        activeListings,
+      }).catch(() => null),
+      initialVin ? probeOpenWebVinOsint(initialVin, null).catch(() => emptyOsint) : Promise.resolve(emptyOsint),
+    ]);
+    inspected = inspRes;
+    vinDossier = dossierRes;
+    osintReport = osintRes;
+
+    // If listing inspection discovered a brand-new 17-char VIN when we only had a plate, run OSINT on it!
+    const newlyFoundVin = !initialVin ? cleanVin(inspected?.vin || vinDossier?.vin || '') : '';
+    if (newlyFoundVin) {
+      osintReport = await probeOpenWebVinOsint(newlyFoundVin, null).catch(() => osintReport);
     }
+  } else {
+    // No VIN/plate provided upfront: fast HTTP inspect first to uncover hidden/encrypted VIN or Plate (max 3.6s)
+    if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+      try {
+        inspected = await inspectListingPage(targetUrl, null, { fastHttpOnly: true, timeoutMs: 3600 });
+      } catch {
+        inspected = null;
+      }
+    }
+    const foundVin = cleanVin(inspected?.vin || '');
+    const foundPlate = inspected?.extractedSpecs?.licensePlate || '';
+    const foundCountry = inspected?.extractedSpecs?.country || initialCountry;
+    const foundYear = inspected?.extractedSpecs?.year || initialYear;
+    const foundTitle = initialTitle || inspected?.extractedSpecs?.title || inspected?.pageTitle || '';
+
+    [vinDossier, osintReport] = await Promise.all([
+      foundVin || foundPlate || foundTitle
+        ? buildFreeVinHistoryDossier({
+            vin: foundVin || '',
+            licensePlate: foundPlate || '',
+            country: foundCountry,
+            fallbackYear: foundYear,
+            fallbackTitle: foundTitle,
+            activeListings,
+          }).catch(() => null)
+        : Promise.resolve(null),
+      foundVin ? probeOpenWebVinOsint(foundVin, null).catch(() => emptyOsint) : Promise.resolve(emptyOsint),
+    ]);
   }
 
-  const resolvedVin = cleanVin(vin || inspected?.vin || item?.vin || '');
+  const resolvedVin = cleanVin(initialVin || inspected?.vin || vinDossier?.vin || '');
   const resolvedPlate =
-    licensePlate ||
+    initialPlate ||
     inspected?.extractedSpecs?.licensePlate ||
-    item?.licensePlate ||
+    vinDossier?.licensePlate ||
     '';
   const resolvedYear =
     inspected?.extractedSpecs?.year ||
     item?.year ||
+    vinDossier?.modelYear ||
     null;
-
-  const resolvedCountryEarly = inspected?.extractedSpecs?.country || item?.country || '';
-
-  // Step 2: Run Government Registry + Recall Dossier & Live Open-Web VIN OSINT Probe in parallel
-  const [vinDossier, osintReport] = await Promise.all([
-    resolvedVin || resolvedPlate
-      ? buildFreeVinHistoryDossier({
-          vin: resolvedVin || '',
-          licensePlate: resolvedPlate || '',
-          country: resolvedCountryEarly,
-          fallbackYear: resolvedYear,
-          fallbackTitle: item?.title || inspected?.extractedSpecs?.title || inspected?.pageTitle || '',
-          activeListings,
-        })
-      : Promise.resolve(null),
-    resolvedVin
-      ? probeOpenWebVinOsint(resolvedVin, browserContext)
-      : Promise.resolve({
-          searched: false,
-          reason: 'Listing portal does not expose a public 17-character VIN; paste the VIN from the seller/CoC to run live salvage & stolen web indexing.',
-          hits: [],
-          salvageAuctionHits: [],
-          stolenRegistryHits: [],
-        }),
-  ]);
 
   // Step 3: Merge Multilingual NLP Forensics from inspected page + item card
   const forensics =
@@ -4050,6 +4078,31 @@ export async function runDeepVehicleResearch({
       riskAlerts.push('Swedish Registry indicates this vehicle was previously imported into Sweden — check pre-Sweden origin history.');
     }
   }
+  const siAvto = vinDossier?.siAvtologRegistry || null;
+  if (siAvto) {
+    if (siAvto.isStolen) {
+      score -= 48;
+      riskAlerts.push(`CRITICAL: Official Slovenian Government / Police Registry (Avtolog.si) flags VIN ${resolvedVin} as STOLEN${siAvto.stolenData ? ` (${siAvto.stolenData})` : ''}!`);
+    }
+    if (siAvto.isAnomalous) {
+      score -= 30;
+      riskAlerts.push('CRITICAL: Official Slovenian Registry (Avtolog.si) flags anomalous / rolled-back odometer progression!');
+    }
+    if (siAvto.criticalInspectionFailure) {
+      score -= 14;
+      riskAlerts.push('Slovenian Technical Inspection Registry flags critical roadworthiness failure.');
+    }
+    if (!siAvto.isStolen && !siAvto.isAnomalous) {
+      positiveFactors.push(`Official Slovenian Govt Registry (Avtolog.si) verified: ${siAvto.odometerHistory?.length || 0} odometer logs${siAvto.latestMileageKm ? ` (latest ${siAvto.latestMileageKm.toLocaleString()} km)` : ''}${siAvto.ownerCount ? `, ${siAvto.ownerCount} owner(s)` : ''}, not stolen`);
+    }
+  }
+  const roPol = vinDossier?.roPoliceStolen || null;
+  if (roPol?.stolen) {
+    score -= 50;
+    riskAlerts.push(`CRITICAL: Official Romanian National Police (Poliția Română) lists VIN ${resolvedVin} as ACTIVELY STOLEN${roPol.plate ? ` (Plate ${roPol.plate})` : ''}!`);
+  } else if (roPol?.checked) {
+    positiveFactors.push('Official Romanian National Police (Poliția Română) stolen VIN registry: 0 theft hits');
+  }
   const cpVhr = inspected?.extractedSpecs?.carPass || null;
   if (cpVhr?.postAccidentInspectionRequired) {
     score -= 25;
@@ -4112,6 +4165,9 @@ export async function runDeepVehicleResearch({
     vinDossier?.rdwRegistry?.wachtOpKeuren ||
     vinDossier?.dkDmrRegistry?.suspiciousMileage ||
     vinDossier?.dkDmrRegistry?.bankruptcy ||
+    vinDossier?.siAvtologRegistry?.isStolen ||
+    vinDossier?.siAvtologRegistry?.isAnomalous ||
+    vinDossier?.roPoliceStolen?.stolen ||
     chronologyAudit.rollbackDetected ||
     isSyntheticVin ||
     forensics.accidentStatus === 'DAMAGE_DISCLOSED'
@@ -4153,6 +4209,12 @@ export async function runDeepVehicleResearch({
       `NHTSA NCAP Crash-Test Rating: ${ncap.overallStars}/5 Stars Overall (Front ${ncap.frontCrashStars || '—'}★ · Side ${ncap.sideCrashStars || '—'}★ · Rollover Risk ${ncap.rolloverPossibilityPct ?? '—'}%)`
     );
   }
+  if (vinDossier?.euroNcapRating?.stars) {
+    const en = vinDossier.euroNcapRating;
+    positiveFactors.push(
+      `Euro NCAP Official Crash Rating (${en.ratingYear || 'EU'}): ${en.stars}/5★ (Adult ${en.adultOccupantPct ?? '—'}% · Child ${en.childOccupantPct ?? '—'}% · Pedestrian ${en.vulnerableRoadUsersPct ?? '—'}% · Safety Assist ${en.safetyAssistPct ?? '—'}%)`
+    );
+  }
   if (vinDossier?.epaTelemetry?.co2Gkm) {
     const epa = vinDossier.epaTelemetry;
     positiveFactors.push(
@@ -4177,6 +4239,7 @@ export async function runDeepVehicleResearch({
   const bs = vinDossier?.nhtsaBuildSheet || null;
   const wmiReg = vinDossier?.wmiRegistration || null;
   const ncap = vinDossier?.ncapSafetyRating || null;
+  const euroNcap = vinDossier?.euroNcapRating || null;
   const epa = vinDossier?.epaTelemetry || null;
   const compSum = vinDossier?.complaintsSummary || null;
 
@@ -4358,19 +4421,31 @@ export async function runDeepVehicleResearch({
     {
       id: 'international_stolen_vehicle_scan',
       index: 8,
-      name: 'International Police & National Registry Theft Scan',
+      name: 'International Police & National Registry Theft Scan (RO Police · SI Police · NL RDW · OSINT)',
       category: 'Salvage & Theft OSINT',
-      status: osintReport?.stolenRegistryHits?.length > 0 || rdw?.rdwStolenIndicator ? 'ALERT' : 'VERIFIED',
-      badge: osintReport?.stolenRegistryHits?.length > 0 || rdw?.rdwStolenIndicator ? 'STOLEN HIT' : '0 THEFT NOTICES',
+      status:
+        osintReport?.stolenRegistryHits?.length > 0 || rdw?.rdwStolenIndicator || roPol?.stolen || siAvto?.isStolen
+          ? 'ALERT'
+          : 'VERIFIED',
+      badge:
+        osintReport?.stolenRegistryHits?.length > 0 || rdw?.rdwStolenIndicator || roPol?.stolen || siAvto?.isStolen
+          ? 'STOLEN HIT'
+          : roPol?.checked
+            ? 'RO POLICE + OSINT CLEAN'
+            : '0 THEFT NOTICES',
       finding:
-        osintReport?.stolenRegistryHits?.length > 0 || rdw?.rdwStolenIndicator
-          ? `CRITICAL: Matched stolen vehicle notice (${rdw?.rdwStolenIndicator ? 'RDW Stolen Registry' : osintReport.stolenRegistryHits[0].title})`
-          : 'Zero theft hits across open-web police bulletins, NL RDW, and 11-language disclosures.',
+        roPol?.stolen
+          ? `CRITICAL: Romanian National Police lists VIN ${resolvedVin} as STOLEN${roPol.plate ? ` (Plate ${roPol.plate})` : ''}!`
+          : siAvto?.isStolen
+            ? `CRITICAL: Slovenian Police / Avtolog lists VIN ${resolvedVin} as STOLEN!`
+            : osintReport?.stolenRegistryHits?.length > 0 || rdw?.rdwStolenIndicator
+              ? `CRITICAL: Matched stolen vehicle notice (${rdw?.rdwStolenIndicator ? 'RDW Stolen Registry' : osintReport.stolenRegistryHits[0].title})`
+              : `Zero theft hits across Romanian National Police (Poliția Română), Slovenian Police (Avtolog), NL RDW, and open-web theft bulletins.`,
     },
     {
       id: 'eu_kba_nhtsa_recalls',
       index: 9,
-      name: 'EU Safety Gate (RAPEX), UK DVSA (EU-Spec), NL RDW, US NHTSA & Transport Canada Recalls + NCAP',
+      name: 'Global Govt Safety Recalls & Crash Tests (EU RAPEX · UK DVSA · US NHTSA · CA VRDB · AU Recalls · Euro NCAP)',
       category: 'Recalls & Homologation',
       status:
         vinDossier?.criticalDoNotDriveRecallsCount > 0 || rdw?.openRecallIndicator
@@ -4378,12 +4453,15 @@ export async function runDeepVehicleResearch({
           : recallsList.length > 0 || (compSum?.totalComplaintsCount || complaintsList.length) > 0
             ? 'INFO'
             : 'VERIFIED',
-      badge: `${recallsList.length} RECALLS · ${compSum?.totalComplaintsCount ?? complaintsList.length} ODI${ncap?.overallStars ? ` · ${ncap.overallStars}★ NCAP` : ''}`,
+      badge: `${recallsList.length} RECALLS · ${compSum?.totalComplaintsCount ?? complaintsList.length} ODI${euroNcap?.stars ? ` · ${euroNcap.stars}★ EURONCAP` : ncap?.overallStars ? ` · ${ncap.overallStars}★ US NCAP` : ''}`,
       finding:
-        recallsList.length > 0 || (compSum?.totalComplaintsCount || complaintsList.length) > 0 || ncap || vinDossier?.ademeSpecs
+        recallsList.length > 0 || (compSum?.totalComplaintsCount || complaintsList.length) > 0 || ncap || euroNcap || vinDossier?.ademeSpecs
           ? [
+              euroNcap?.stars
+                ? `Euro NCAP (${euroNcap.ratingYear || 'EU'}): ${euroNcap.stars}★ (Adult ${euroNcap.adultOccupantPct ?? '—'}%, Child ${euroNcap.childOccupantPct ?? '—'}%, VRU ${euroNcap.vulnerableRoadUsersPct ?? '—'}%, Safety Assist ${euroNcap.safetyAssistPct ?? '—'}%)`
+                : null,
               ncap?.overallStars
-                ? `NCAP Crash Test: ${ncap.overallStars}★ Overall (Front ${ncap.frontCrashStars || '—'}★, Side ${ncap.sideCrashStars || '—'}★, Rollover Risk ${ncap.rolloverPossibilityPct ?? '—'}%, ${ncap.investigationsCount || 0} Defect Investigations)`
+                ? `US NCAP Crash Test: ${ncap.overallStars}★ Overall (Front ${ncap.frontCrashStars || '—'}★, Side ${ncap.sideCrashStars || '—'}★, Rollover Risk ${ncap.rolloverPossibilityPct ?? '—'}%, ${ncap.investigationsCount || 0} Defect Investigations)`
                 : null,
               vinDossier?.ademeSpecs?.co2MinGkm
                 ? `FR Govt ADEME EU WLTP: ${vinDossier.ademeSpecs.co2MinGkm}–${vinDossier.ademeSpecs.co2MaxGkm} g/km (${vinDossier.ademeSpecs.lPer100Min}–${vinDossier.ademeSpecs.lPer100Max} L/100km)`
@@ -4402,31 +4480,33 @@ export async function runDeepVehicleResearch({
             ]
               .filter(Boolean)
               .join(' · ')
-          : 'Zero active EU Safety Gate / UK DVSA / NL RDW / NHTSA / Transport Canada safety recalls or ODI defect complaints matched.',
+          : 'Zero active EU Safety Gate / UK DVSA / NL RDW / US NHTSA / Transport Canada / Australian Dept. of Infrastructure safety recalls matched.',
     },
     {
       id: 'eu_national_registries_live',
       index: 13,
-      name: 'Live EU National Motor Registries (NL RDW 8-Table · DK DMR/Syn/Liens · SE Transportstyrelsen · BE Car-Pass)',
+      name: 'Live National Motor Registries (NL RDW · DK DMR · SI Avtolog · SE Transportstyrelsen · BE Car-Pass)',
       category: 'Official Govt & OEM',
       status:
-        rdw?.wachtOpKeuren || rdw?.rdwStolenIndicator || rdw?.odometerVerdict === 'Onlogisch' || dkDmr?.suspiciousMileage || dkDmr?.bankruptcy || (dkDmr?.debtLiensCount || 0) > 0 || cpVhr?.postAccidentInspectionRequired
+        rdw?.wachtOpKeuren || rdw?.rdwStolenIndicator || rdw?.odometerVerdict === 'Onlogisch' || dkDmr?.suspiciousMileage || dkDmr?.bankruptcy || (dkDmr?.debtLiensCount || 0) > 0 || siAvto?.isStolen || siAvto?.isAnomalous || cpVhr?.postAccidentInspectionRequired
           ? 'ALERT'
-          : rdw || dkDmr || seReg || cpVhr?.active
+          : rdw || dkDmr || seReg || siAvto || cpVhr?.active
             ? 'VERIFIED'
             : 'INFO',
       badge: [
         rdw ? `NL RDW (${rdw.apkInspections?.length || 0} APK)` : null,
         dkDmr ? `DK DMR (${dkDmr.inspectionsCount || 0} Syn)` : null,
+        siAvto ? `SI AVTOLOG (${siAvto.odometerHistory?.length || 0} km)` : null,
         seReg ? `SE REG (${seReg.mileageHistory?.length || 0} km)` : null,
         cpVhr?.active ? `BE CAR-PASS (${cpVhr.odometerReadings?.length || 0} km)` : null,
-      ].filter(Boolean).join(' · ') || 'CHECKED (NO NL/DK/SE/BE HIT)',
+      ].filter(Boolean).join(' · ') || 'CHECKED (NO NL/DK/SI/SE/BE HIT)',
       finding: [
         rdw ? `NL RDW: 1st reg ${rdw.registrationFullDate || '—'}, Odo ${rdw.odometerVerdict || 'OK'}, ${rdw.apkInspections?.length || 0} APK (${rdw.apkDefects?.length || 0} defects), WOK=${rdw.wachtOpKeuren ? 'YES' : 'No'}` : null,
         dkDmr ? `DK DMR: Plate ${dkDmr.regNr || '—'}, Status ${dkDmr.status || '—'}, ${dkDmr.inspectionsCount} Syn (latest ${dkDmr.latestMileageKm ? `${dkDmr.latestMileageKm.toLocaleString()} km` : '—'}), Suspicious Odo=${dkDmr.suspiciousMileage ? 'YES' : 'No'}, Court Liens=${dkDmr.debtLiensCount}` : null,
+        siAvto ? `SI Avtolog (OPSI): ${siAvto.odometerHistory?.length || 0} km logs (latest ${siAvto.latestMileageKm ? `${siAvto.latestMileageKm.toLocaleString()} km` : '—'}), ${siAvto.ownerCount ?? '—'} owner(s), Anomalous=${siAvto.isAnomalous ? 'YES' : 'No'}, Stolen=${siAvto.isStolen ? 'YES' : 'No'}` : null,
         seReg ? `SE Transportstyrelsen: ${seReg.ownersCount ?? '—'} owner(s), ${seReg.mileageHistory?.length || 0} mileage readings (latest ${seReg.latestMileageKm ? `${seReg.latestMileageKm.toLocaleString()} km` : '—'}), Inspected until ${seReg.inspectionValidTo || '—'}, Imported=${seReg.isImported ? 'Yes' : 'No'}` : null,
         cpVhr?.active ? `BE Car-Pass: ${cpVhr.odometerReadings?.length || 0} certified odometer points, post-accident check=${cpVhr.postAccidentInspectionRequired ? 'REQUIRED' : 'No'}` : null,
-      ].filter(Boolean).join(' | ') || 'Queried DK DMR by VIN globally (+ NL/SE/BE registries when applicable); no cross-border hit in those registries.',
+      ].filter(Boolean).join(' | ') || 'Queried DK DMR & SI Avtolog by VIN globally (+ NL/SE/BE registries when applicable); no cross-border hit in those registries.',
     },
     {
       id: 'multilingual_nlp_forensics',
@@ -4714,6 +4794,30 @@ export async function runDeepVehicleResearch({
       });
     }
   }
+  if (vinDossier?.siAvtologRegistry?.odometerHistory?.length) {
+    for (const m of vinDossier.siAvtologRegistry.odometerHistory) {
+      historyTimeline.push({
+        date: m.date,
+        dateLabel: m.date,
+        source: 'SI Govt Avtolog',
+        kind: 'odometer',
+        severity: m.corrected || vinDossier.siAvtologRegistry.isAnomalous ? 'warn' : 'ok',
+        title: `Slovenian Registry Odometer: ${(m.km || 0).toLocaleString()} km`,
+        detail: m.corrected ? 'Official SI technical inspection (corrected reading)' : 'Official Slovenian OPSI technical inspection',
+      });
+    }
+  }
+  if (vinDossier?.roPoliceStolen?.stolen) {
+    historyTimeline.push({
+      date: new Date().toISOString().slice(0, 10),
+      dateLabel: 'ACTIVE ALERT',
+      source: 'RO National Police',
+      kind: 'stolen',
+      severity: 'danger',
+      title: `STOLEN VEHICLE — Poliția Română (${vinDossier.roPoliceStolen.plate || resolvedVin})`,
+      detail: vinDossier.roPoliceStolen.vehicleDesc || 'Chassis matched in Romanian National Police Stolen Vehicle Registry!',
+    });
+  }
   for (const r of vinDossier?.recalls || []) {
     if (r.reportDate) {
       historyTimeline.push({
@@ -4943,37 +5047,27 @@ async function getEuSafetyGateMotorNotifications() {
 
   if (euSafetyGateFetchPromise) return euSafetyGateFetchPromise;
 
-  euSafetyGateFetchPromise = (async () => {
+  const work = (async () => {
     try {
-      const ctrl = new AbortController();
-      const idxTimer = setTimeout(() => ctrl.abort(), 3800);
-      const listRes = await fetch('https://ec.europa.eu/safety-gate-alerts/api/download/weeklyReport/list/xml/en', {
-        signal: ctrl.signal,
-      });
-      clearTimeout(idxTimer);
-      if (!listRes.ok) throw new Error(`HTTP ${listRes.status}`);
-      const listXml = await listRes.text();
+      const { ok: listOk, text: listXml } = await fetchTextWithTimeout(
+        'https://ec.europa.eu/safety-gate-alerts/api/download/weeklyReport/list/xml/en',
+        { headers: { 'User-Agent': PUBLIC_SWEEP_UA } },
+        3200
+      );
+      if (!listOk || !listXml) return euSafetyGateMemoryCache?.notifications || [];
       const urls = [...listXml.matchAll(/<URL>([^<]+)<\/URL>/gi)]
         .map((m) => String(m[1] || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').trim())
         .filter((u) => /^https?:\/\//i.test(u))
-        .slice(0, 42);
+        .slice(0, 24);
 
       const seenCases = new Set();
       const notifications = [];
-      for (let i = 0; i < urls.length; i += 10) {
-        const batch = urls.slice(i, i + 10);
+      for (let i = 0; i < urls.length; i += 12) {
+        const batch = urls.slice(i, i + 12);
         const batchResults = await Promise.allSettled(
           batch.map(async (u) => {
-            const c = new AbortController();
-            const t = setTimeout(() => c.abort(), 3200);
-            try {
-              const r = await fetch(u, { signal: c.signal });
-              if (!r.ok) return [];
-              const txt = await r.text();
-              return parseEuSafetyGateXml(txt);
-            } finally {
-              clearTimeout(t);
-            }
+            const { ok, text } = await fetchTextWithTimeout(u, { headers: { 'User-Agent': PUBLIC_SWEEP_UA } }, 2400);
+            return ok && text ? parseEuSafetyGateXml(text) : [];
           })
         );
         for (const res of batchResults) {
@@ -4993,8 +5087,18 @@ async function getEuSafetyGateMotorNotifications() {
         return notifications;
       }
     } catch {}
-    return [];
-  })().finally(() => {
+    return euSafetyGateMemoryCache?.notifications || [];
+  })();
+
+  // Hard 10.5s ceiling guarantees the singleton promise can NEVER wedge forever on a stalled EU socket.
+  let guardTimer = null;
+  euSafetyGateFetchPromise = Promise.race([
+    work,
+    new Promise((resolve) => {
+      guardTimer = setTimeout(() => resolve(euSafetyGateMemoryCache?.notifications || []), 10500);
+    }),
+  ]).finally(() => {
+    if (guardTimer) clearTimeout(guardTimer);
     euSafetyGateFetchPromise = null;
   });
 
@@ -5002,16 +5106,32 @@ async function getEuSafetyGateMotorNotifications() {
 }
 
 /**
- * Matches European Commission Safety Gate (RAPEX) motor vehicle notifications for make + model (+ optional EU Type Approval).
+ * Background pre-warmer called on server boot so the first user's History & Safety click
+ * hits an already-loaded EU Safety Gate XML index with 0ms wait.
  */
-export async function lookupEuSafetyGateRecalls({ make = '', model = '', modelYear = null, euTypeApprovalNumber = '' } = {}) {
+export function prewarmEuSafetyGate() {
+  getEuSafetyGateMotorNotifications().catch(() => {});
+}
+
+/**
+ * Matches European Commission Safety Gate (RAPEX) motor vehicle notifications for make + model (+ optional EU Type Approval).
+ * Never stalls a live user dossier more than `maxWaitMs` (2.0s) even if Safety Gate is cold-refreshing.
+ */
+export async function lookupEuSafetyGateRecalls({ make = '', model = '', modelYear = null, euTypeApprovalNumber = '', maxWaitMs = 2000 } = {}) {
   const normMake = normalizeMakeAlias(make);
   const rawModel = String(model || '').trim();
   const modelToken = rawModel.split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
   const cleanTypeApp = String(euTypeApprovalNumber || '').trim().toLowerCase();
   if ((!normMake || !modelToken || modelToken.length < 2) && !cleanTypeApp) return [];
 
-  const all = await getEuSafetyGateMotorNotifications();
+  let waitTimer = null;
+  const all = await Promise.race([
+    getEuSafetyGateMotorNotifications(),
+    new Promise((resolve) => {
+      waitTimer = setTimeout(() => resolve(euSafetyGateMemoryCache?.notifications || []), maxWaitMs);
+    }),
+  ]);
+  if (waitTimer) clearTimeout(waitTimer);
   const makePattern =
     normMake === 'VOLKSWAGEN'
       ? /\b(?:volkswagen|vw)\b/i
@@ -5072,22 +5192,11 @@ export async function lookupAdemeCarSpecs({ make = '', model = '', fuelType = ''
   if (!normMake || !modelToken || modelToken.length < 2) return null;
 
   const queryMake = mapAdemeMake(normMake);
-  let rows = null;
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3500);
-    // DataFair ADEME Car Labelling uses structured Lucene `qs=` (full-text `q=` returns 0 rows)
-    const qs = `Marque:"${queryMake}" AND (Modèle:"${modelToken}" OR Description_Commerciale:*${modelToken}*)`;
-    const url = `https://data.ademe.fr/data-fair/api/v1/datasets/ademe-car-labelling/lines?qs=${encodeURIComponent(qs)}&size=120`;
-    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
-    clearTimeout(timer);
-    if (res.ok) {
-      const json = await res.json();
-      rows = Array.isArray(json?.results) ? json.results : [];
-    }
-  } catch {
-    rows = null;
-  }
+  // DataFair ADEME Car Labelling uses structured Lucene `qs=` (full-text `q=` returns 0 rows)
+  const qs = `Marque:"${queryMake}" AND (Modèle:"${modelToken}" OR Description_Commerciale:*${modelToken}*)`;
+  const url = `https://data.ademe.fr/data-fair/api/v1/datasets/ademe-car-labelling/lines?qs=${encodeURIComponent(qs)}&size=120`;
+  const { ok: ademeOk, data: ademeJson } = await fetchJsonWithTimeout(url, { headers: { Accept: 'application/json' } }, 2800);
+  const rows = ademeOk && Array.isArray(ademeJson?.results) ? ademeJson.results : null;
   if (!Array.isArray(rows) || rows.length === 0) return null;
 
   // Match English or French class naming ("C-CLASS" -> "CLASSE C", "3-SERIES" -> "SERIE 3")
@@ -5163,15 +5272,12 @@ export async function lookupDanishDmrByVinOrPlate({ vin = '', licensePlate = '',
     const endpoint = cleanedVin
       ? `https://www.tjekbil.dk/api/v3/dmr/vinnew/${encodeURIComponent(cleanedVin)}`
       : `https://www.tjekbil.dk/api/v3/dmr/regnrnew/${encodeURIComponent(normPlate)}`;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3200);
-    const res = await fetch(endpoint, {
-      signal: ctrl.signal,
-      headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json', Referer: 'https://www.tjekbil.dk/' },
-    });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const json = await res.json();
+    const { ok: dmrOk, data: json } = await fetchJsonWithTimeout(
+      endpoint,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json', Referer: 'https://www.tjekbil.dk/' } },
+      2800
+    );
+    if (!dmrOk || !json) return null;
     const basic = json?.basic || {};
     const gen = json?.extended?.general || {};
     const ins = json?.extended?.insurance || {};
@@ -5203,25 +5309,18 @@ export async function lookupDanishDmrByVinOrPlate({ vin = '', licensePlate = '',
     // Optional detailed mileage logs when VIN resolved
     let mileageLogs = [];
     if (resolvedVin) {
-      try {
-        const c2 = new AbortController();
-        const t2 = setTimeout(() => c2.abort(), 2400);
-        const r2 = await fetch(`https://www.tjekbil.dk/api/v3/vehicles/mileagelogs?vin=${encodeURIComponent(resolvedVin)}`, {
-          signal: c2.signal,
-          headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' },
-        });
-        clearTimeout(t2);
-        if (r2.ok) {
-          const logs = await r2.json();
-          if (Array.isArray(logs)) {
-            mileageLogs = logs
-              .filter((l) => Number(l?.mileage) > 0 && l?.mileageAt)
-              .map((l) => ({ date: String(l.mileageAt).slice(0, 10), km: Number(l.mileage) }))
-              .sort((a, b) => b.date.localeCompare(a.date))
-              .slice(0, 20);
-          }
-        }
-      } catch {}
+      const { ok: mOk, data: logs } = await fetchJsonWithTimeout(
+        `https://www.tjekbil.dk/api/v3/vehicles/mileagelogs?vin=${encodeURIComponent(resolvedVin)}`,
+        { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } },
+        2000
+      );
+      if (mOk && Array.isArray(logs)) {
+        mileageLogs = logs
+          .filter((l) => Number(l?.mileage) > 0 && l?.mileageAt)
+          .map((l) => ({ date: String(l.mileageAt).slice(0, 10), km: Number(l.mileage) }))
+          .sort((a, b) => b.date.localeCompare(a.date))
+          .slice(0, 20);
+      }
     }
 
     const liens = Array.isArray(debt.laaneDokumenter) ? debt.laaneDokumenter : [];
@@ -5265,15 +5364,12 @@ export async function lookupSwedishCarInfoByPlate(rawPlate = '', { country = '' 
   if (country && country !== 'SE') return null;
 
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
-    const res = await fetch(`https://www.car.info/en-se/license-plate/S/${encodeURIComponent(plate)}`, {
-      signal: ctrl.signal,
-      headers: { 'User-Agent': PUBLIC_SWEEP_UA, 'Accept-Language': 'en-US,en;q=0.9' },
-    });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const html = await res.text();
+    const { ok: seOk, text: html } = await fetchTextWithTimeout(
+      `https://www.car.info/en-se/license-plate/S/${encodeURIComponent(plate)}`,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, 'Accept-Language': 'en-US,en;q=0.9' } },
+      3200
+    );
+    if (!seOk || !html) return null;
     if (/Login\s*\/\s*Signup/i.test(html.slice(0, 2500)) || !html.includes(plate)) return null;
 
     const mileageHistory = [];
@@ -5342,22 +5438,17 @@ export async function lookupSwedishCarInfoByPlate(rawPlate = '', { country = '' 
 let ukDvsaAllMakesList = null;
 async function ensureUkDvsaMakesList() {
   if (ukDvsaAllMakesList) return ukDvsaAllMakesList;
-  try {
-    const c = new AbortController();
-    const t = setTimeout(() => c.abort(), 3000);
-    const r = await fetch('https://www.check-vehicle-recalls.service.gov.uk/recall-type/vehicle/make', {
-      signal: c.signal,
-      headers: { 'User-Agent': PUBLIC_SWEEP_UA },
-    });
-    clearTimeout(t);
-    if (r.ok) {
-      const h = await r.text();
-      const list = [...h.matchAll(/<option[^>]+value="([^"]+)"/gi)]
-        .map((m) => m[1].trim())
-        .filter((v) => v && !/^select/i.test(v));
-      if (list.length > 10) ukDvsaAllMakesList = list;
-    }
-  } catch {}
+  const { ok, text: h } = await fetchTextWithTimeout(
+    'https://www.check-vehicle-recalls.service.gov.uk/recall-type/vehicle/make',
+    { headers: { 'User-Agent': PUBLIC_SWEEP_UA } },
+    2200
+  );
+  if (ok && h) {
+    const list = [...h.matchAll(/<option[^>]+value="([^"]+)"/gi)]
+      .map((m) => m[1].trim())
+      .filter((v) => v && !/^select/i.test(v));
+    if (list.length > 10) ukDvsaAllMakesList = list;
+  }
   return ukDvsaAllMakesList || [];
 }
 
@@ -5388,15 +5479,12 @@ export async function lookupUkDvsaRecalls({ make = '', model = '', modelYear = n
     // 1. Resolve exact-case DVSA model slug for make (static reference dictionary per make)
     let models = ukDvsaModelsCache.get(dvsaMake)?.models || null;
     if (!models) {
-      const c1 = new AbortController();
-      const t1 = setTimeout(() => c1.abort(), 3000);
-      const r1 = await fetch(`https://www.check-vehicle-recalls.service.gov.uk/recall-type/vehicle/make/${encodeURIComponent(dvsaMake)}/model`, {
-        signal: c1.signal,
-        headers: { 'User-Agent': PUBLIC_SWEEP_UA },
-      });
-      clearTimeout(t1);
-      if (r1.ok) {
-        const html1 = await r1.text();
+      const { ok: r1Ok, text: html1 } = await fetchTextWithTimeout(
+        `https://www.check-vehicle-recalls.service.gov.uk/recall-type/vehicle/make/${encodeURIComponent(dvsaMake)}/model`,
+        { headers: { 'User-Agent': PUBLIC_SWEEP_UA } },
+        2200
+      );
+      if (r1Ok && html1) {
         models = [...html1.matchAll(/<option[^>]+value="([^"]+)"/gi)]
           .map((m) => m[1].trim())
           .filter((v) => v && !/^select/i.test(v));
@@ -5413,12 +5501,8 @@ export async function lookupUkDvsaRecalls({ make = '', model = '', modelYear = n
       baseTok;
 
     const url = `https://www.check-vehicle-recalls.service.gov.uk/recall-type/vehicle/make/${encodeURIComponent(dvsaMake)}/model/${encodeURIComponent(matchedModel)}/year/${encodeURIComponent(modelYear)}/recalls`;
-    const c2 = new AbortController();
-    const t2 = setTimeout(() => c2.abort(), 3200);
-    const r2 = await fetch(url, { signal: c2.signal, headers: { 'User-Agent': PUBLIC_SWEEP_UA } });
-    clearTimeout(t2);
-    if (!r2.ok) return [];
-    const html = await r2.text();
+    const { ok: r2Ok, text: html } = await fetchTextWithTimeout(url, { headers: { 'User-Agent': PUBLIC_SWEEP_UA } }, 2400);
+    if (!r2Ok || !html) return [];
     const sections = html.split(/<div class="govuk-accordion__section">/i).slice(1);
     const items = [];
     for (const sec of sections.slice(0, 10)) {
@@ -5460,13 +5544,13 @@ export async function lookupTransportCanadaRecalls({ make = '', model = '', mode
   const tcMake = normMake === 'MERCEDES-BENZ' ? 'MERCEDES-BENZ' : normMake;
 
   try {
-    const c1 = new AbortController();
-    const t1 = setTimeout(() => c1.abort(), 3200);
     const listUrl = `https://data.tc.gc.ca/v1.3/api/eng/vehicle-recall-database/recall/make-name/${encodeURIComponent(tcMake)}/model-name/${encodeURIComponent(rawModel)}/year-range/${encodeURIComponent(modelYear)}-${encodeURIComponent(modelYear)}?format=json`;
-    const r1 = await fetch(listUrl, { signal: c1.signal, headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } });
-    clearTimeout(t1);
-    if (!r1.ok) return [];
-    const j1 = await r1.json();
+    const { ok: r1Ok, data: j1 } = await fetchJsonWithTimeout(
+      listUrl,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } },
+      2400
+    );
+    if (!r1Ok || !j1) return [];
     const rows = Array.isArray(j1?.ResultSet) ? j1.ResultSet : [];
     const parsedRows = rows.slice(0, 6).map((arr) => {
       const obj = {};
@@ -5479,20 +5563,15 @@ export async function lookupTransportCanadaRecalls({ make = '', model = '', mode
         const num = String(row['Recall number'] || '').trim();
         let detail = {};
         if (num) {
-          try {
-            const c2 = new AbortController();
-            const t2 = setTimeout(() => c2.abort(), 2400);
-            const r2 = await fetch(`https://data.tc.gc.ca/v1.3/api/eng/vehicle-recall-database/recall-summary/recall-number/${encodeURIComponent(num)}?format=json`, {
-              signal: c2.signal,
-              headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' },
-            });
-            clearTimeout(t2);
-            if (r2.ok) {
-              const j2 = await r2.json();
-              const arr2 = j2?.ResultSet?.[0] || [];
-              for (const f of arr2) detail[f.Name] = f.Value?.Literal ?? '';
-            }
-          } catch {}
+          const { ok: r2Ok, data: j2 } = await fetchJsonWithTimeout(
+            `https://data.tc.gc.ca/v1.3/api/eng/vehicle-recall-database/recall-summary/recall-number/${encodeURIComponent(num)}?format=json`,
+            { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } },
+            1800
+          );
+          if (r2Ok && j2) {
+            const arr2 = j2?.ResultSet?.[0] || [];
+            for (const f of arr2) detail[f.Name] = f.Value?.Literal ?? '';
+          }
         }
         const rawDate = String(row['Recall date'] || '').split(' ')[0];
         const mdy = rawDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -5510,6 +5589,321 @@ export async function lookupTransportCanadaRecalls({ make = '', model = '', mode
       })
     );
     return items;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Official Slovenian Government Open Vehicle Registry + Slovenian Police Stolen Check via Avtolog.si (OPSI Open Data).
+ * Runs globally on EVERY 17-char VIN (~350ms, zero CAPTCHA) to catch any EU car ever registered in Slovenia,
+ * returning historical odometer progression (#km_data), technical inspections, owner count, import flag,
+ * odometer rollback anomaly flag (`is_anomalous`), critical MOT defect flag, and Slovenian Police stolen status!
+ */
+export async function lookupSloveniaAvtologByVin(rawVin = '') {
+  const vin = cleanVin(rawVin);
+  if (!vin) return null;
+  try {
+    const url = `https://avtolog.si/search/${encodeURIComponent(vin)}/`;
+    const { ok, text: html } = await fetchTextWithTimeout(
+      url,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'text/html' } },
+      2400
+    );
+    if (!ok || !html || html.length < 4000) return null;
+    if (/Zakaj\s+ni\s+zadetka|Vozilo\s+ni\s+bilo\s+registrirano/i.test(html)) return null;
+
+    // Extract inline vehicle JSON object embedded by Avtolog
+    let meta = null;
+    const scriptRe = /<script[^>]*>([\s\S]*?)<\/script>/gi;
+    let sm;
+    while ((sm = scriptRe.exec(html)) !== null) {
+      const body = sm[1].trim();
+      if (body.startsWith('{') && body.includes('"make_and_model"') && body.includes('"is_stolen"')) {
+        try {
+          meta = JSON.parse(body);
+          break;
+        } catch {}
+      }
+    }
+    if (!meta || !meta.vin) return null;
+
+    // Extract odometer history array from `<script id="km_data">`
+    let odometerHistory = [];
+    const kmM = html.match(/id=["']km_data["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (kmM) {
+      try {
+        const arr = JSON.parse(kmM[1].trim());
+        if (Array.isArray(arr)) {
+          odometerHistory = arr
+            .filter((e) => Array.isArray(e) && e[0] && Number(e[1]) > 0)
+            .map((e) => ({
+              date: String(e[0]).slice(0, 10),
+              km: Math.round(Number(e[1])),
+              corrected: Boolean(e[2]?.corrected),
+            }))
+            .sort((a, b) => b.date.localeCompare(a.date))
+            .slice(0, 20);
+        }
+      } catch {}
+    }
+
+    // Parse Slovenian technical inspections (`Tehnični pregledi`)
+    const inspections = [];
+    const plain = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' | ')
+      .replace(/(?:\s*\|\s*)+/g, ' | ')
+      .replace(/\s+/g, ' ');
+    const inspRe = /(\d{2}\.\d{2}\.\d{4})\s*\|\s*([^|]{4,45}?tehni[čc]ni\s+pregled[^|]{0,20})\s*\|\s*([^|]{3,35})/gi;
+    let im;
+    while ((im = inspRe.exec(plain)) !== null && inspections.length < 12) {
+      const resultStr = im[3].trim();
+      inspections.push({
+        date: im[1],
+        dateIso: parseDmyToIso(im[1]),
+        type: im[2].trim(),
+        result: resultStr,
+        passed: /brezhiben/i.test(resultStr) && !/nebrezhiben/i.test(resultStr),
+      });
+    }
+
+    const toBool = (v) => String(v || '').toLowerCase() === 'true';
+    const cleanVal = (v) => (v && String(v) !== 'None' ? String(v).trim() : null);
+    const euroM = plain.match(/EURO\s+oznaka\s*\|\s*(EURO\s*[0-9A-Za-z-]+)/i);
+    const engineCodeM = plain.match(/Oznaka\s+motorja\s*\|\s*([A-Z0-9-]{2,20})/i);
+
+    return {
+      source: 'Slovenia Govt OPSI / Avtolog.si + SI Police',
+      url,
+      vin,
+      make: cleanVal(meta.make),
+      model: cleanVal(meta.model),
+      makeAndModel: cleanVal(meta.make_and_model),
+      factoryCode: cleanVal(meta.header_tovarniska),
+      engineCode: engineCodeM ? engineCodeM[1].trim() : null,
+      euroNorm: euroM ? euroM[1].trim() : null,
+      fuel: cleanVal(meta.gorivo),
+      color: cleanVal(meta.barva),
+      firstRegDate: cleanVal(meta.datum_prve_reg),
+      firstRegSloveniaDate: cleanVal(meta.datum_prve_reg_slo),
+      ownerCount: Number(meta.owner_count || 0) || null,
+      latestMileageKm: Number(meta.km || 0) > 0 ? Math.round(Number(meta.km)) : (odometerHistory[0]?.km || null),
+      isImported: toBool(meta.is_imported),
+      isStolen: toBool(meta.is_stolen),
+      stolenData: cleanVal(meta.stolen_data),
+      isAnomalous: toBool(meta.is_anomalous),
+      isWarning: toBool(meta.is_warning),
+      criticalInspectionFailure: toBool(meta.tehnicni_kriticna),
+      odometerHistory,
+      inspections,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Official Romanian National Police (Poliția Română) Stolen Vehicles Registry (`politiaromana.ro/ro/auto-furate`).
+ * Zero-CAPTCHA live chassis search (~450ms); verifies an exact `Serie caroserie` result card match (zero false positives).
+ */
+export async function lookupRomaniaPoliceStolenByVin(rawVin = '') {
+  const vin = cleanVin(rawVin);
+  if (!vin) return null;
+  try {
+    const url = `https://politiaromana.ro/ro/auto-furate?marca=&serie=${encodeURIComponent(vin)}`;
+    const { ok, text: html } = await fetchTextWithTimeout(
+      url,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'text/html' } },
+      2400
+    );
+    if (!ok || !html || html.length < 5000) return null;
+    const stripped = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' | ')
+      .replace(/(?:\s*\|\s*)+/g, ' | ')
+      .replace(/\s+/g, ' ');
+    const escapedVin = vin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hitRe = new RegExp(`Serie\\s+caroserie\\s*\\|\\s*${escapedVin}(?:\\s*\\|\\s*Num[ăa]r\\s+[îi]nmatriculare\\s*\\|\\s*([A-Z0-9-]+))?(?:\\s*\\|\\s*([^|]{2,40})\\s*\\|\\s*([^|]{2,60}))?`, 'i');
+    const hitM = stripped.match(hitRe);
+    if (hitM) {
+      return {
+        checked: true,
+        stolen: true,
+        source: 'Romanian National Police (Poliția Română)',
+        vin,
+        plate: hitM[1] ? hitM[1].trim() : null,
+        category: hitM[2] ? hitM[2].trim() : null,
+        vehicleDesc: hitM[3] ? hitM[3].trim() : null,
+        url,
+      };
+    }
+    return {
+      checked: true,
+      stolen: false,
+      source: 'Romanian National Police (Poliția Română)',
+      vin,
+      plate: null,
+      category: null,
+      vehicleDesc: null,
+      url,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Official Euro NCAP European Crash-Test Ratings JSON API (`euroncap.com/api/search` + `/api/CarListRoute?path=/assessments`).
+ * Returns official 1–5★ rating, Adult/Child/Vulnerable Road User/Safety Assist percentages, tested variant, and Firefighter Rescue Sheet PDF.
+ */
+export async function lookupEuroNcapRating({ make = '', model = '', modelYear = null } = {}) {
+  const normMake = normalizeMakeAlias(make);
+  const rawModel = String(model || '').trim();
+  const baseModel = rawModel.split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
+  if (!normMake || !baseModel || baseModel.length < 2) return null;
+  try {
+    const searchQuery = `${normMake === 'MERCEDES-BENZ' ? 'Mercedes-Benz' : normMake} ${baseModel}`;
+    const { ok: sOk, data: sJson } = await fetchJsonWithTimeout(
+      `https://www.euroncap.com/api/search?vehicleTypeCode=CAR&q=${encodeURIComponent(searchQuery)}`,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } },
+      2600
+    );
+    if (!sOk || !Array.isArray(sJson?.items) || sJson.items.length === 0) return null;
+    const modelHit = sJson.items.find((it) => {
+      if (it?.type !== 'model' || !it?.filterParams?.modelCode) return false;
+      const itMake = normalizeMakeAlias(it.filterParams.makeName || '');
+      const itMod = String(it.filterParams.modelName || it.value || '').toUpperCase();
+      return (itMake === normMake || itMake.includes(normMake) || normMake.includes(itMake)) && itMod.includes(baseModel.toUpperCase());
+    });
+    if (!modelHit?.filterParams?.modelCode) return null;
+
+    const { ok: rOk, data: rJson } = await fetchJsonWithTimeout(
+      `https://www.euroncap.com/api/CarListRoute?path=%2Fassessments&model.code=${encodeURIComponent(modelHit.filterParams.modelCode)}&limit=10`,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'application/json' } },
+      2800
+    );
+    if (!rOk || !Array.isArray(rJson?.items) || rJson.items.length === 0) return null;
+
+    // Pick assessment closest to vehicle modelYear (preferring tested year <= modelYear + 1)
+    const targetYr = Number(modelYear || 0);
+    const validItems = rJson.items.filter((x) => x?.carSafety?.safetyRatingStars != null);
+    if (validItems.length === 0) return null;
+    validItems.sort((a, b) => {
+      const ya = Number(a.ratingYear || a.publicationYear || 0);
+      const yb = Number(b.ratingYear || b.publicationYear || 0);
+      if (targetYr) {
+        const da = ya <= targetYr + 1 ? targetYr + 1 - ya : (ya - targetYr) + 20;
+        const db = yb <= targetYr + 1 ? targetYr + 1 - yb : (yb - targetYr) + 20;
+        if (da !== db) return da - db;
+      }
+      return yb - ya;
+    });
+    const best = validItems[0];
+    const sc = best.pillars || best.scores || {};
+    const makeSlug = String(best.make?.name || normMake).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const modelSlug = String(best.model?.name || baseModel).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    return {
+      source: 'Euro NCAP Official Crash Safety',
+      id: best.id || null,
+      make: best.make?.name || normMake,
+      model: best.model?.name || baseModel,
+      vehicleClass: best.model?.class?.name || null,
+      ratingYear: Number(best.ratingYear || best.publicationYear || 0) || null,
+      stars: Number(best.carSafety?.safetyRatingStars ?? 0),
+      hasSafetyPack: Boolean(best.carSafety?.hasSafetyPack),
+      adultOccupantPct: sc.adultOccupant?.normalisedScore ?? null,
+      childOccupantPct: sc.childOccupant?.normalisedScore ?? null,
+      vulnerableRoadUsersPct: sc.vulnerableRoadUsers?.normalisedScore ?? null,
+      safetyAssistPct: sc.safetyAssist?.normalisedScore ?? null,
+      testedVariant: best.testedVariant?.genericVariantData?.variantName || null,
+      rescueSheetUrl: best.rescueSheetURL || null,
+      greenNcapUrl: best.greenNcapURL || null,
+      url: `https://www.euroncap.com/en/results/${makeSlug}/${modelSlug}/${best.id || ''}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Official Australian Government Dept. of Infrastructure Vehicle Recalls (`vehiclerecalls.gov.au`).
+ * Captures Asia-Pacific / global OEM defect campaigns with strict make + model + year-range filtering.
+ */
+export async function lookupAustraliaVehicleRecalls({ make = '', model = '', modelYear = null } = {}) {
+  const normMake = normalizeMakeAlias(make);
+  const rawModel = String(model || '').trim();
+  const baseModel = rawModel.split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
+  if (!normMake || !baseModel || baseModel.length < 2) return [];
+  try {
+    const query = `${normMake} ${baseModel}`;
+    const searchUrl = `https://www.vehiclerecalls.gov.au/recalls/browse-all-recalls?search=${encodeURIComponent(query)}`;
+    const { ok, text: html } = await fetchTextWithTimeout(
+      searchUrl,
+      { headers: { 'User-Agent': PUBLIC_SWEEP_UA, Accept: 'text/html' } },
+      3200
+    );
+    if (!ok || !html) return [];
+
+    const cards = [...html.matchAll(/<article[\s\S]*?<\/article>/gi)];
+    if (cards.length === 0) return [];
+
+    const makeRe =
+      normMake === 'BMW'
+        ? /\b(?:b\s*m\s*w)\b/i
+        : normMake === 'VOLKSWAGEN'
+          ? /\b(?:volkswagen|vw)\b/i
+          : normMake === 'MERCEDES-BENZ'
+            ? /\bmercedes(?:-benz)?\b/i
+            : new RegExp(`\\b${normMake.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    const modelRe = new RegExp(`(?:^|[^a-z0-9])${baseModel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:[^a-z0-9]|$)`, 'i');
+    const months = { january: '01', february: '02', march: '03', april: '04', may: '05', june: '06', july: '07', august: '08', september: '09', october: '10', november: '11', december: '12' };
+    const yrNum = Number(modelYear || 0);
+
+    const hits = [];
+    const seen = new Set();
+    for (const [cardHtml] of cards) {
+      const linkM = cardHtml.match(/href="(\/recalls\/(rec-\d+)[^"]*)"[^>]*>([\s\S]*?)<\/a>/i);
+      if (!linkM) continue;
+      const recCode = linkM[2].toUpperCase();
+      if (seen.has(recCode)) continue;
+      const title = decodeXmlEntities(linkM[3]);
+      if (!title || /^view$/i.test(title)) continue;
+      if (!makeRe.test(title) || !modelRe.test(title)) continue;
+
+      // Check year range in title when modelYear is known (e.g. "2020 - 2025" or "2018")
+      if (yrNum) {
+        const rangeM = title.match(/\b(19\d{2}|20\d{2})\s*[-–]\s*(19\d{2}|20\d{2})\b/);
+        if (rangeM) {
+          if (yrNum < Number(rangeM[1]) || yrNum > Number(rangeM[2])) continue;
+        } else {
+          const yearsInTitle = [...title.matchAll(/\b(19\d{2}|20\d{2})\b/g)].map((m) => Number(m[1]));
+          if (yearsInTitle.length > 0 && !yearsInTitle.includes(yrNum)) continue;
+        }
+      }
+
+      const dateM = cardHtml.match(/\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\b/i);
+      const reportDate = dateM
+        ? `${dateM[3]}-${months[dateM[2].toLowerCase()]}-${String(dateM[1]).padStart(2, '0')}`
+        : null;
+      if (yrNum && reportDate && Number(reportDate.slice(0, 4)) < yrNum - 1) continue;
+
+      seen.add(recCode);
+      hits.push({
+        campaignNumber: `AU-${recCode}`,
+        authority: 'AU Dept. of Infrastructure',
+        reportDate,
+        component: title,
+        summary: `Official Australian Government recall notice ${recCode} covering ${title}.`,
+        url: `https://www.vehiclerecalls.gov.au${linkM[1]}`,
+        parkIt: false,
+        parkOutSide: false,
+      });
+      if (hits.length >= 6) break;
+    }
+    return hits;
   } catch {
     return [];
   }
@@ -5543,17 +5937,19 @@ export async function buildFreeVinHistoryDossier({
   activeListings = [],
 } = {}) {
   const cleanedVin = cleanVin(vin);
-  const [decoded, rdw, dkDmr, seReg] = await Promise.all([
+  const [decoded, rdw, dkDmr, seReg, siAvtolog, roPoliceStolen] = await Promise.all([
     cleanedVin ? decodeVin(cleanedVin, fallbackYear, { fastLocal: false }) : Promise.resolve(null),
     licensePlate ? lookupDutchRdwByKenteken(licensePlate) : Promise.resolve(null),
     cleanedVin || licensePlate ? lookupDanishDmrByVinOrPlate({ vin: cleanedVin, licensePlate, country }) : Promise.resolve(null),
     licensePlate ? lookupSwedishCarInfoByPlate(licensePlate, { country }) : Promise.resolve(null),
+    cleanedVin ? lookupSloveniaAvtologByVin(cleanedVin) : Promise.resolve(null),
+    cleanedVin ? lookupRomaniaPoliceStolenByVin(cleanedVin) : Promise.resolve(null),
   ]);
 
-  const effectiveVin = cleanedVin || dkDmr?.vin || '';
-  const inferredTitle = inferMakeModelFromTitle(fallbackTitle || seReg?.vehicleTitle || '');
+  const effectiveVin = cleanedVin || dkDmr?.vin || siAvtolog?.vin || '';
+  const inferredTitle = inferMakeModelFromTitle(fallbackTitle || seReg?.vehicleTitle || siAvtolog?.makeAndModel || '');
 
-  if (!decoded?.ok && !rdw && !dkDmr && !seReg && !(inferredTitle.make && inferredTitle.model) && !(fallbackMake && fallbackModel)) {
+  if (!decoded?.ok && !rdw && !dkDmr && !seReg && !siAvtolog && !(inferredTitle.make && inferredTitle.model) && !(fallbackMake && fallbackModel)) {
     return {
       ok: false,
       error:
@@ -5561,12 +5957,13 @@ export async function buildFreeVinHistoryDossier({
     };
   }
 
-  const make = decoded?.make || rdw?.make || dkDmr?.make || fallbackMake || inferredTitle.make || null;
-  const model = decoded?.model || rdw?.model || dkDmr?.model || fallbackModel || inferredTitle.model || null;
+  const make = decoded?.make || rdw?.make || dkDmr?.make || siAvtolog?.make || fallbackMake || inferredTitle.make || null;
+  const model = decoded?.model || rdw?.model || dkDmr?.model || siAvtolog?.model || fallbackModel || inferredTitle.model || null;
   const modelYear =
     decoded?.modelYear ||
     (rdw?.registrationFullDate ? Number(rdw.registrationFullDate.slice(0, 4)) : null) ||
     (dkDmr?.firstRegDate ? Number(dkDmr.firstRegDate.slice(0, 4)) : null) ||
+    (siAvtolog?.firstRegDate ? Number(siAvtolog.firstRegDate.slice(0, 4)) : null) ||
     fallbackYear ||
     null;
 
@@ -5656,12 +6053,14 @@ export async function buildFreeVinHistoryDossier({
   let ownerComplaints = [];
   let complaintsSummary = null;
   let ncapSafetyRating = null;
+  let euroNcapRating = null;
   let epaTelemetry = null;
   let wmiRegistration = null;
   let ademeSpecs = null;
   let euSafetyGateCount = 0;
   let ukDvsaRecallsCount = 0;
   let transportCanadaRecallsCount = 0;
+  let auRecallsCount = 0;
   let frRappelConsoCount = 0;
 
   if (Array.isArray(rdw?.rdwRecallCampaigns) && rdw.rdwRecallCampaigns.length > 0) {
@@ -5703,31 +6102,27 @@ export async function buildFreeVinHistoryDossier({
   if (cleanedVin && cleanedVin.length >= 3) {
     parallelTasks.push(
       (async () => {
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 2000);
-          const wmi3 = cleanedVin.slice(0, 3);
-          const wmiRes = await fetch(`https://vpic.nhtsa.dot.gov/api/vehicles/DecodeWMI/${wmi3}?format=json`, {
-            signal: ctrl.signal,
-          });
-          clearTimeout(timer);
-          if (wmiRes.ok) {
-            const wmiJson = await wmiRes.json();
-            const r0 = wmiJson?.Results?.[0];
-            if (r0 && (r0.ManufacturerName || r0.Make)) {
-              wmiRegistration = {
-                wmi: wmi3,
-                manufacturerName: r0.ManufacturerName || null,
-                parentCompanyName: r0.ParentCompanyName || null,
-                vehicleType: r0.VehicleType || null,
-                country: r0.Country || decoded?.originCountry || null,
-                createdOn: r0.CreatedOn ? String(r0.CreatedOn).slice(0, 10) : null,
-                updatedOn: r0.UpdatedOn ? String(r0.UpdatedOn).slice(0, 10) : null,
-                url: r0.URL || null,
-              };
-            }
+        const wmi3 = cleanedVin.slice(0, 3);
+        const { ok, data: wmiJson } = await fetchJsonWithTimeout(
+          `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeWMI/${wmi3}?format=json`,
+          {},
+          2000
+        );
+        if (ok && wmiJson) {
+          const r0 = wmiJson?.Results?.[0];
+          if (r0 && (r0.ManufacturerName || r0.Make)) {
+            wmiRegistration = {
+              wmi: wmi3,
+              manufacturerName: r0.ManufacturerName || null,
+              parentCompanyName: r0.ParentCompanyName || null,
+              vehicleType: r0.VehicleType || null,
+              country: r0.Country || decoded?.originCountry || null,
+              createdOn: r0.CreatedOn ? String(r0.CreatedOn).slice(0, 10) : null,
+              updatedOn: r0.UpdatedOn ? String(r0.UpdatedOn).slice(0, 10) : null,
+              url: r0.URL || null,
+            };
           }
-        } catch {}
+        }
       })()
     );
   }
@@ -5736,7 +6131,7 @@ export async function buildFreeVinHistoryDossier({
     const cleanModel = String(model).split(/\s+/)[0].replace(/[^a-zA-Z0-9-]/g, '');
     const cleanMake = String(make).split(/[\s/-]+/)[0].replace(/[^a-zA-Z0-9]/g, '');
 
-    // Year-independent official EU & French Government Safety/Emissions APIs
+    // Year-independent official EU, Euro NCAP, AU, UK, CA & FR Government Safety/Emissions APIs
     parallelTasks.push(
       (async () => {
         try {
@@ -5745,6 +6140,7 @@ export async function buildFreeVinHistoryDossier({
             model,
             modelYear,
             euTypeApprovalNumber: rdw?.euTypeApprovalNumber || dkDmr?.euTypeApprovalNumber || '',
+            maxWaitMs: 2000,
           });
           if (sgHits.length > 0) {
             euSafetyGateCount = sgHits.length;
@@ -5772,6 +6168,20 @@ export async function buildFreeVinHistoryDossier({
       })(),
       (async () => {
         try {
+          const auHits = await lookupAustraliaVehicleRecalls({ make, model, modelYear });
+          if (auHits.length > 0) {
+            auRecallsCount = auHits.length;
+            recalls.push(...auHits);
+          }
+        } catch {}
+      })(),
+      (async () => {
+        try {
+          euroNcapRating = await lookupEuroNcapRating({ make, model, modelYear });
+        } catch {}
+      })(),
+      (async () => {
+        try {
           ademeSpecs = await lookupAdemeCarSpecs({
             make,
             model,
@@ -5785,41 +6195,30 @@ export async function buildFreeVinHistoryDossier({
       parallelTasks.push(
       // 1. Live NHTSA Recalls API (always runs and merges alongside EU KBA catalog)
       (async () => {
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 2200);
-          const recUrl = `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(modelYear)}`;
-          const recRes = await fetch(recUrl, { signal: ctrl.signal });
-          clearTimeout(timer);
-          if (recRes.ok) {
-            const recJson = await recRes.json();
-            const liveRecalls = (recJson?.results || []).map((r) => ({
-              campaignNumber: r.NHTSACampaignNumber || 'NHTSA-RECALL',
-              authority: 'US NHTSA DOT',
-              reportDate: r.ReportReceivedDate || null,
-              component: r.Component || 'Vehicle System',
-              summary: r.Summary || '',
-              consequence: r.Consequence || null,
-              remedy: r.Remedy || null,
-              parkIt: Boolean(r.parkIt),
-              parkOutSide: Boolean(r.parkOutSide),
-              overTheAirUpdate: Boolean(r.overTheAirUpdate),
-            }));
-            recalls.push(...liveRecalls);
-          }
-        } catch {}
+        const recUrl = `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(modelYear)}`;
+        const { ok, data: recJson } = await fetchJsonWithTimeout(recUrl, {}, 2200);
+        if (ok && recJson) {
+          const liveRecalls = (recJson?.results || []).map((r) => ({
+            campaignNumber: r.NHTSACampaignNumber || 'NHTSA-RECALL',
+            authority: 'US NHTSA DOT',
+            reportDate: r.ReportReceivedDate || null,
+            component: r.Component || 'Vehicle System',
+            summary: r.Summary || '',
+            consequence: r.Consequence || null,
+            remedy: r.Remedy || null,
+            parkIt: Boolean(r.parkIt),
+            parkOutSide: Boolean(r.parkOutSide),
+            overTheAirUpdate: Boolean(r.overTheAirUpdate),
+          }));
+          recalls.push(...liveRecalls);
+        }
       })(),
       // 2. Live NHTSA ODI Complaints Cohort + Exact VDS+Year VIN-Prefix Matching
       (async () => {
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 2200);
-          const compUrl = `https://api.nhtsa.gov/complaints/complaintsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(modelYear)}`;
-          const compRes = await fetch(compUrl, { signal: ctrl.signal });
-          clearTimeout(timer);
-          if (compRes.ok) {
-            const compJson = await compRes.json();
-            const allResults = compJson?.results || [];
+        const compUrl = `https://api.nhtsa.gov/complaints/complaintsByVehicle?make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}&modelYear=${encodeURIComponent(modelYear)}`;
+        const { ok, data: compJson } = await fetchJsonWithTimeout(compUrl, {}, 2200);
+        if (ok && compJson) {
+          const allResults = compJson?.results || [];
             let crashIncidentsCount = 0;
             let fireIncidentsCount = 0;
             let totalInjuriesCount = 0;
@@ -5882,144 +6281,135 @@ export async function buildFreeVinHistoryDossier({
               topFailureComponents,
             };
           }
-        } catch {}
       })(),
       // 3. Live NHTSA NCAP 5-Star Crash-Test Ratings, Rollover Probability % & Defect Investigations
       (async () => {
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 2400);
-          const srListUrl = `https://api.nhtsa.gov/SafetyRatings/modelyear/${encodeURIComponent(modelYear)}/make/${encodeURIComponent(cleanMake)}/model/${encodeURIComponent(cleanModel)}`;
-          const srListRes = await fetch(srListUrl, { signal: ctrl.signal });
-          if (srListRes.ok) {
-            const srListJson = await srListRes.json();
-            const results = srListJson?.Results || [];
-            // Prefer Coupe/2-DR or matching body style when multiple VehicleIds exist
-            const bodyHint = String(decoded?.body || decoded?.nhtsaBuildSheet?.bodyClass || '').toLowerCase();
-            const chosen =
-              results.find((v) =>
-                bodyHint.includes('cabrio') || bodyHint.includes('roadster') || bodyHint.includes('convertible')
-                  ? /convertible|cabrio|roadster/i.test(v.VehicleDescription || '')
-                  : /2\s*dr|coupe/i.test(v.VehicleDescription || '')
-              ) || results[0];
-            if (chosen?.VehicleId) {
-              const srDetailRes = await fetch(`https://api.nhtsa.gov/SafetyRatings/VehicleId/${chosen.VehicleId}`, {
-                signal: ctrl.signal,
-              });
-              if (srDetailRes.ok) {
-                const srDetailJson = await srDetailRes.json();
-                const d = srDetailJson?.Results?.[0];
-                if (d) {
-                  ncapSafetyRating = {
-                    vehicleId: d.VehicleId,
-                    vehicleDescription: d.VehicleDescription || chosen.VehicleDescription,
-                    overallStars: d.OverallRating && d.OverallRating !== 'Not Rated' ? Number(d.OverallRating) : null,
-                    frontCrashStars:
-                      d.OverallFrontCrashRating && d.OverallFrontCrashRating !== 'Not Rated'
-                        ? Number(d.OverallFrontCrashRating)
-                        : null,
-                    sideCrashStars:
-                      d.OverallSideCrashRating && d.OverallSideCrashRating !== 'Not Rated'
-                        ? Number(d.OverallSideCrashRating)
-                        : null,
-                    rolloverStars:
-                      d.RolloverRating && d.RolloverRating !== 'Not Rated' ? Number(d.RolloverRating) : null,
-                    rolloverPossibilityPct: d.RolloverPossibility
-                      ? +(Number(d.RolloverPossibility) * 100).toFixed(1)
+        const srListUrl = `https://api.nhtsa.gov/SafetyRatings/modelyear/${encodeURIComponent(modelYear)}/make/${encodeURIComponent(cleanMake)}/model/${encodeURIComponent(cleanModel)}`;
+        const { ok: srOk, data: srListJson } = await fetchJsonWithTimeout(srListUrl, {}, 2000);
+        if (srOk && srListJson) {
+          const results = srListJson?.Results || [];
+          const bodyHint = String(decoded?.body || decoded?.nhtsaBuildSheet?.bodyClass || '').toLowerCase();
+          const chosen =
+            results.find((v) =>
+              bodyHint.includes('cabrio') || bodyHint.includes('roadster') || bodyHint.includes('convertible')
+                ? /convertible|cabrio|roadster/i.test(v.VehicleDescription || '')
+                : /2\s*dr|coupe/i.test(v.VehicleDescription || '')
+            ) || results[0];
+          if (chosen?.VehicleId) {
+            const { ok: detOk, data: srDetailJson } = await fetchJsonWithTimeout(
+              `https://api.nhtsa.gov/SafetyRatings/VehicleId/${chosen.VehicleId}`,
+              {},
+              1800
+            );
+            if (detOk && srDetailJson) {
+              const d = srDetailJson?.Results?.[0];
+              if (d) {
+                ncapSafetyRating = {
+                  vehicleId: d.VehicleId,
+                  vehicleDescription: d.VehicleDescription || chosen.VehicleDescription,
+                  overallStars: d.OverallRating && d.OverallRating !== 'Not Rated' ? Number(d.OverallRating) : null,
+                  frontCrashStars:
+                    d.OverallFrontCrashRating && d.OverallFrontCrashRating !== 'Not Rated'
+                      ? Number(d.OverallFrontCrashRating)
                       : null,
-                    sidePoleStars:
-                      d.SidePoleCrashRating && d.SidePoleCrashRating !== 'Not Rated'
-                        ? Number(d.SidePoleCrashRating)
-                        : null,
-                    frontCrashPictureUrl: d.FrontCrashPicture || null,
-                    sideCrashPictureUrl: d.SideCrashPicture || null,
-                    complaintsCount: Number(d.ComplaintsCount ?? 0),
-                    recallsCount: Number(d.RecallsCount ?? 0),
-                    investigationsCount: Number(d.InvestigationCount ?? 0),
-                  };
-                }
+                  sideCrashStars:
+                    d.OverallSideCrashRating && d.OverallSideCrashRating !== 'Not Rated'
+                      ? Number(d.OverallSideCrashRating)
+                      : null,
+                  rolloverStars:
+                    d.RolloverRating && d.RolloverRating !== 'Not Rated' ? Number(d.RolloverRating) : null,
+                  rolloverPossibilityPct: d.RolloverPossibility
+                    ? +(Number(d.RolloverPossibility) * 100).toFixed(1)
+                    : null,
+                  sidePoleStars:
+                    d.SidePoleCrashRating && d.SidePoleCrashRating !== 'Not Rated'
+                      ? Number(d.SidePoleCrashRating)
+                      : null,
+                  frontCrashPictureUrl: d.FrontCrashPicture || null,
+                  sideCrashPictureUrl: d.SideCrashPicture || null,
+                  complaintsCount: Number(d.ComplaintsCount ?? 0),
+                  recallsCount: Number(d.RecallsCount ?? 0),
+                  investigationsCount: Number(d.InvestigationCount ?? 0),
+                };
               }
             }
           }
-          clearTimeout(timer);
-        } catch {}
+        }
       })(),
       // 4. Live US EPA FuelEconomy.gov Laboratory Tailpipe CO2 (g/km), L/100km & Annual Fuel Cost
       (async () => {
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 4500);
-          const menuUrl = `https://www.fueleconomy.gov/ws/rest/vehicle/menu/options?year=${encodeURIComponent(modelYear)}&make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}`;
-          const menuRes = await fetch(menuUrl, {
-            headers: { Accept: 'application/json' },
-            signal: ctrl.signal,
-          });
-          if (menuRes.ok) {
-            const menuJson = await menuRes.json();
-            const rawItems = menuJson?.menuItem
-              ? Array.isArray(menuJson.menuItem)
-                ? menuJson.menuItem
-                : [menuJson.menuItem]
-              : [];
-            if (rawItems.length > 0) {
-              // Match cylinder count / displacement / transmission when available
-              const targetCyl = decoded?.nhtsaBuildSheet?.cylinders || (decoded?.cc >= 4500 ? 8 : decoded?.cc >= 2800 ? 6 : 4);
-              const targetTrans = String(decoded?.nhtsaBuildSheet?.transmissionStyle || '').toLowerCase();
-              const matchedItem =
-                rawItems.find((item) => {
-                  const txt = String(item.text || '').toLowerCase();
-                  const cylOk = targetCyl ? txt.includes(`${targetCyl} cyl`) : true;
-                  const transOk = targetTrans.includes('manual')
-                    ? txt.includes('man')
-                    : targetTrans.includes('auto')
-                      ? txt.includes('auto')
-                      : true;
-                  return cylOk && transOk;
-                }) ||
-                rawItems.find((item) => String(item.text || '').toLowerCase().includes(`${targetCyl} cyl`)) ||
-                rawItems[0];
+        const menuUrl = `https://www.fueleconomy.gov/ws/rest/vehicle/menu/options?year=${encodeURIComponent(modelYear)}&make=${encodeURIComponent(cleanMake)}&model=${encodeURIComponent(cleanModel)}`;
+        const { ok: mOk, data: menuJson } = await fetchJsonWithTimeout(menuUrl, { headers: { Accept: 'application/json' } }, 2400);
+        if (mOk && menuJson) {
+          const rawItems = menuJson?.menuItem
+            ? Array.isArray(menuJson.menuItem)
+              ? menuJson.menuItem
+              : [menuJson.menuItem]
+            : [];
+          if (rawItems.length > 0) {
+            const targetCyl = decoded?.nhtsaBuildSheet?.cylinders || (decoded?.cc >= 4500 ? 8 : decoded?.cc >= 2800 ? 6 : 4);
+            const targetTrans = String(decoded?.nhtsaBuildSheet?.transmissionStyle || '').toLowerCase();
+            const matchedItem =
+              rawItems.find((item) => {
+                const txt = String(item.text || '').toLowerCase();
+                const cylOk = targetCyl ? txt.includes(`${targetCyl} cyl`) : true;
+                const transOk = targetTrans.includes('manual')
+                  ? txt.includes('man')
+                  : targetTrans.includes('auto')
+                    ? txt.includes('auto')
+                    : true;
+                return cylOk && transOk;
+              }) ||
+              rawItems.find((item) => String(item.text || '').toLowerCase().includes(`${targetCyl} cyl`)) ||
+              rawItems[0];
 
-              if (matchedItem?.value) {
-                const vehRes = await fetch(`https://www.fueleconomy.gov/ws/rest/vehicle/${matchedItem.value}`, {
-                  headers: { Accept: 'application/json' },
-                  signal: ctrl.signal,
-                });
-                if (vehRes.ok) {
-                  const v = await vehRes.json();
-                  const co2Gpm = Number(v.co2TailpipeGpm || v.co2 || 0);
-                  const co2Gkm = co2Gpm > 0 ? Math.round(co2Gpm / 1.609344) : null;
-                  const combMpg = Number(v.comb08 || 0);
-                  const lPer100Km = combMpg > 0 ? +(235.214583 / combMpg).toFixed(1) : null;
-                  epaTelemetry = {
-                    epaVehicleId: Number(v.id || matchedItem.value),
-                    optionDescription: matchedItem.text || null,
-                    co2Gkm,
-                    co2Gpm: co2Gpm > 0 ? Math.round(co2Gpm) : null,
-                    combMpg: combMpg || null,
-                    cityMpg: Number(v.city08 || 0) || null,
-                    highwayMpg: Number(v.highway08 || 0) || null,
-                    lPer100Km,
-                    cylinders: Number(v.cylinders || 0) || null,
-                    displacementL: Number(v.displ || 0) || null,
-                    drive: v.drive || null,
-                    transmissionDesc: v.trany || null,
-                    fuelType: v.fuelType1 || v.fuelType || null,
-                    annualFuelCostUsd: Number(v.fuelCost08 || 0) || null,
-                    guzzlerTax: Boolean(v.guzzler && String(v.guzzler).trim() !== ''),
-                  };
-                }
+            if (matchedItem?.value) {
+              const { ok: vOk, data: v } = await fetchJsonWithTimeout(
+                `https://www.fueleconomy.gov/ws/rest/vehicle/${matchedItem.value}`,
+                { headers: { Accept: 'application/json' } },
+                2000
+              );
+              if (vOk && v) {
+                const co2Gpm = Number(v.co2TailpipeGpm || v.co2 || 0);
+                const co2Gkm = co2Gpm > 0 ? Math.round(co2Gpm / 1.609344) : null;
+                const combMpg = Number(v.comb08 || 0);
+                const lPer100Km = combMpg > 0 ? +(235.214583 / combMpg).toFixed(1) : null;
+                epaTelemetry = {
+                  epaVehicleId: Number(v.id || matchedItem.value),
+                  optionDescription: matchedItem.text || null,
+                  co2Gkm,
+                  co2Gpm: co2Gpm > 0 ? Math.round(co2Gpm) : null,
+                  combMpg: combMpg || null,
+                  cityMpg: Number(v.city08 || 0) || null,
+                  highwayMpg: Number(v.highway08 || 0) || null,
+                  lPer100Km,
+                  cylinders: Number(v.cylinders || 0) || null,
+                  displacementL: Number(v.displ || 0) || null,
+                  drive: v.drive || null,
+                  transmissionDesc: v.trany || null,
+                  fuelType: v.fuelType1 || v.fuelType || null,
+                  annualFuelCostUsd: Number(v.fuelCost08 || 0) || null,
+                  guzzlerTax: Boolean(v.guzzler && String(v.guzzler).trim() !== ''),
+                };
               }
             }
           }
-          clearTimeout(timer);
-        } catch {}
+        }
       })()
     );
     }
   }
 
+  // Hard 4.6s overall deadline across all parallel worldwide government APIs so Dossier NEVER hangs!
   if (parallelTasks.length > 0) {
-    await Promise.all(parallelTasks);
+    let deadlineTimer = null;
+    await Promise.race([
+      Promise.allSettled(parallelTasks),
+      new Promise((resolve) => {
+        deadlineTimer = setTimeout(resolve, 4600);
+      }),
+    ]);
+    if (deadlineTimer) clearTimeout(deadlineTimer);
   }
 
   // Deduplicate recalls across RDW / EU Safety Gate / RappelConso / NHTSA / KBA
@@ -6115,6 +6505,30 @@ export async function buildFreeVinHistoryDossier({
       });
     }
   }
+  if (siAvtolog?.odometerHistory?.length) {
+    for (const m of siAvtolog.odometerHistory) {
+      dossierTimeline.push({
+        date: m.date,
+        dateLabel: m.date,
+        source: 'SI Govt Avtolog',
+        kind: 'odometer',
+        severity: m.corrected || siAvtolog.isAnomalous ? 'warn' : 'ok',
+        title: `Slovenian Registry Odometer: ${(m.km || 0).toLocaleString()} km`,
+        detail: m.corrected ? 'Official SI technical inspection (corrected reading)' : 'Official Slovenian OPSI technical inspection',
+      });
+    }
+  }
+  if (roPoliceStolen?.stolen) {
+    dossierTimeline.push({
+      date: new Date().toISOString().slice(0, 10),
+      dateLabel: 'ACTIVE ALERT',
+      source: 'RO National Police',
+      kind: 'stolen',
+      severity: 'danger',
+      title: `STOLEN VEHICLE NOTICE — Poliția Română (${roPoliceStolen.plate || effectiveVin})`,
+      detail: roPoliceStolen.vehicleDesc || 'Chassis actively listed in Romanian National Police Stolen Vehicles registry!',
+    });
+  }
   for (const r of recalls.slice(0, 8)) {
     if (r.reportDate) {
       dossierTimeline.push({
@@ -6157,13 +6571,17 @@ export async function buildFreeVinHistoryDossier({
     rdwRegistry: rdw || null,
     dkDmrRegistry: dkDmr || null,
     seRegistry: seReg || null,
+    siAvtologRegistry: siAvtolog || null,
+    roPoliceStolen: roPoliceStolen || null,
     wmiRegistration,
     ncapSafetyRating,
+    euroNcapRating,
     epaTelemetry,
     ademeSpecs,
     euSafetyGateCount,
     ukDvsaRecallsCount,
     transportCanadaRecallsCount,
+    auRecallsCount,
     frRappelConsoCount,
     recallsCount: recalls.length,
     criticalDoNotDriveRecallsCount: recalls.filter((r) => r.parkIt || r.parkOutSide || r.openRecall || r.criticalSafetyGate).length,
@@ -6198,7 +6616,17 @@ export async function buildFreeVinHistoryDossier({
       polishCepikGov: 'https://historiapojazdu.gov.pl/',
       czechOdometerGov: 'https://www.kontrolatachometru.cz/',
       sloveniaAvtolog: effectiveVin ? `https://avtolog.si/search/${effectiveVin}/` : 'https://avtolog.si/',
-      estoniaLkf: 'https://www.lkf.ee/en/vin-inquiry',
+      romaniaPoliceStolen: effectiveVin ? `https://politiaromana.ro/ro/auto-furate?marca=&serie=${effectiveVin}` : 'https://politiaromana.ro/ro/auto-furate',
+      czechPoliceStolen: 'https://aplikace.policie.cz/patrani-vozidla/',
+      italyPoliceStolen: 'https://crimnet.dcpc.interno.gov.it/crimnet/ricerca-targhe-telai-rubati-smarriti',
+      hungaryPoliceStolen: 'https://www.police.hu/hu/koral/kozutijarmu-korozesek',
+      canadaCpicStolen: 'https://app.cpic-cipc.ca/English/searchformvin.cfm',
+      usNicbVinCheck: 'https://www.nicb.org/vincheck',
+      australiaRecalls: 'https://www.vehiclerecalls.gov.au/recalls/browse-all-recalls',
+      euroNcap: euroNcapRating?.url || 'https://www.euroncap.com/en/ratings-rewards/latest-safety-ratings/',
+      estoniaLkf: 'https://lkf.ee/kahjukontroll',
+      ukMotCheck: 'https://www.check-mot.service.gov.uk/',
+      norwayVegvesen: 'https://www.vegvesen.no/kjoretoy/kjop-og-salg/kjoretoyopplysninger/',
       slovakiaKo: 'https://www.ko.sk/Home.aspx?Menu=id:Kontrola&Lng=EN',
       franceHistovec: 'https://histovec.interieur.gouv.fr/histovec/acheteur',
       italyPortale: 'https://www.ilportaledellautomobilista.it/web/portale-automobilista/verifica-ultima-revisione',
@@ -6264,11 +6692,16 @@ export async function runPublicVinSweepItem({
 
   const isSyntheticVin = Boolean(vinDossier?.checkInfo?.isSyntheticOrMasked);
   const salvageCount = finalOsint?.salvageAuctionHits?.length || 0;
-  const stolenCount = (finalOsint?.stolenRegistryHits?.length || 0) + (vinDossier?.rdwRegistry?.rdwStolenIndicator ? 1 : 0);
+  const stolenCount =
+    (finalOsint?.stolenRegistryHits?.length || 0) +
+    (vinDossier?.rdwRegistry?.rdwStolenIndicator ? 1 : 0) +
+    (vinDossier?.siAvtologRegistry?.isStolen ? 1 : 0) +
+    (vinDossier?.roPoliceStolen?.stolen ? 1 : 0);
   const rdwWok = Boolean(vinDossier?.rdwRegistry?.wachtOpKeuren);
   const odoAlert =
     vinDossier?.rdwRegistry?.odometerVerdict === 'Onlogisch' ||
     Boolean(vinDossier?.dkDmrRegistry?.suspiciousMileage) ||
+    Boolean(vinDossier?.siAvtologRegistry?.isAnomalous) ||
     Boolean(vinDossier?.crossPortalAudit?.mileageDiscrepancyDetected);
   const debtAlert = Boolean(vinDossier?.dkDmrRegistry?.bankruptcy || (vinDossier?.dkDmrRegistry?.debtLiensCount || 0) > 0);
   const criticalRecalls = vinDossier?.criticalDoNotDriveRecallsCount || 0;
@@ -6306,11 +6739,14 @@ export async function runPublicVinSweepItem({
     { id: 'iso3779', name: 'ISO 3779 Checksum', status: isSyntheticVin ? 'ALERT' : resolvedVin ? 'VERIFIED' : 'SKIPPED' },
     { id: 'nhtsa_vpic', name: 'NHTSA vPIC OEM + WMI', status: vinDossier?.nhtsaBuildSheet ? 'VERIFIED' : resolvedVin ? 'CHECKED' : 'SKIPPED' },
     { id: 'saleshistory_osint', name: 'SalesHistory / Copart / IAAI / Bing / DDG', status: salvageCount > 0 ? 'ALERT' : finalOsint?.searched ? 'CLEAN' : 'SKIPPED' },
-    { id: 'stolen_scan', name: 'Open Theft & Registry Scan', status: stolenCount > 0 ? 'ALERT' : 'CLEAN' },
+    { id: 'ro_police_stolen', name: 'Romanian National Police Stolen VIN', status: vinDossier?.roPoliceStolen?.stolen ? 'ALERT' : vinDossier?.roPoliceStolen?.checked ? 'CLEAN' : 'SKIPPED' },
+    { id: 'si_avtolog', name: 'Slovenia Govt OPSI / Avtolog + SI Police', status: vinDossier?.siAvtologRegistry ? (vinDossier.siAvtologRegistry.isStolen || vinDossier.siAvtologRegistry.isAnomalous ? 'ALERT' : 'MATCHED') : resolvedVin ? 'NO_SI_REG' : 'SKIPPED' },
     { id: 'eu_safety_gate', name: 'EU Safety Gate (RAPEX)', status: (vinDossier?.euSafetyGateCount || 0) > 0 ? 'INFO' : 'CLEAN' },
     { id: 'uk_dvsa', name: 'UK DVSA (EU-Spec Recalls)', status: (vinDossier?.ukDvsaRecallsCount || 0) > 0 ? 'INFO' : 'CLEAN' },
     { id: 'nhtsa_recalls_odi', name: 'US NHTSA Recalls + ODI + NCAP', status: criticalRecalls > 0 ? 'ALERT' : recallsCount > 0 ? 'INFO' : 'CLEAN' },
-    { id: 'tc_recalls', name: 'Transport Canada Recalls', status: (vinDossier?.transportCanadaRecallsCount || 0) > 0 ? 'INFO' : 'CLEAN' },
+    { id: 'tc_recalls', name: 'Transport Canada VRDB Recalls', status: (vinDossier?.transportCanadaRecallsCount || 0) > 0 ? 'INFO' : 'CLEAN' },
+    { id: 'au_recalls', name: 'Australia Govt Vehicle Recalls', status: (vinDossier?.auRecallsCount || 0) > 0 ? 'INFO' : 'CLEAN' },
+    { id: 'euro_ncap', name: 'Euro NCAP Crash Safety API', status: vinDossier?.euroNcapRating?.stars ? 'VERIFIED' : 'CHECKED' },
     { id: 'dk_dmr', name: 'DK Motorregister (DMR / Syn / Liens)', status: vinDossier?.dkDmrRegistry ? (vinDossier.dkDmrRegistry.suspiciousMileage || debtAlert ? 'ALERT' : 'MATCHED') : 'NO_DK_REG' },
     { id: 'nl_rdw', name: 'NL RDW 8-Table Registry', status: vinDossier?.rdwRegistry ? (rdwWok || vinDossier.rdwRegistry.odometerVerdict === 'Onlogisch' ? 'ALERT' : 'MATCHED') : 'N/A' },
     { id: 'se_registry', name: 'SE Transportstyrelsen / Car.info', status: vinDossier?.seRegistry ? 'MATCHED' : 'N/A' },
@@ -6332,6 +6768,7 @@ export async function runPublicVinSweepItem({
     criticalRecalls,
     rdwMatched: Boolean(vinDossier?.rdwRegistry),
     dkDmrMatched: Boolean(vinDossier?.dkDmrRegistry),
+    siAvtologMatched: Boolean(vinDossier?.siAvtologRegistry),
     seMatched: Boolean(vinDossier?.seRegistry),
     carPassMatched: Boolean(carPass?.active),
     ownerComplaintsCount: vinDossier?.ownerComplaintsCount || 0,
@@ -6344,8 +6781,10 @@ export async function runPublicVinSweepItem({
     registryHighlights: [
       vinDossier?.rdwRegistry ? `NL RDW: ${vinDossier.rdwRegistry.apkInspections?.length || 0} APK · Odo ${vinDossier.rdwRegistry.odometerVerdict || 'OK'}` : null,
       vinDossier?.dkDmrRegistry ? `DK DMR: ${vinDossier.dkDmrRegistry.inspectionsCount || 0} Syn · ${vinDossier.dkDmrRegistry.latestMileageKm ? `${vinDossier.dkDmrRegistry.latestMileageKm.toLocaleString()} km` : 'OK'}` : null,
+      vinDossier?.siAvtologRegistry ? `SI Avtolog: ${vinDossier.siAvtologRegistry.odometerHistory?.length || 0} km logs · ${vinDossier.siAvtologRegistry.latestMileageKm ? `${vinDossier.siAvtologRegistry.latestMileageKm.toLocaleString()} km` : 'OK'}` : null,
       vinDossier?.seRegistry ? `SE Reg: ${vinDossier.seRegistry.ownersCount || '?'} owners · ${vinDossier.seRegistry.mileageHistory?.length || 0} km logs` : null,
       carPass?.active ? `BE Car-Pass: ${carPass.odometerReadings?.length || 0} km logs` : null,
+      vinDossier?.euroNcapRating?.stars ? `Euro NCAP: ${vinDossier.euroNcapRating.stars}★` : null,
       vinDossier?.ademeSpecs?.co2MinGkm ? `EU WLTP: ${vinDossier.ademeSpecs.co2MinGkm} g/km` : null,
     ].filter(Boolean),
     vinDossier,

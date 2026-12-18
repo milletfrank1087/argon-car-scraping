@@ -5983,10 +5983,23 @@
       openListingObject(JSON.parse(decodeURIComponent(encodedItem)));
     };
 
+    window._deepResearchAbortCtrl = null;
+    window._deepResearchSeq = 0;
+    function cancelActiveDeepResearch() {
+      window._deepResearchSeq = (window._deepResearchSeq || 0) + 1;
+      if (window._deepResearchAbortCtrl) {
+        try { window._deepResearchAbortCtrl.abort(); } catch {}
+        window._deepResearchAbortCtrl = null;
+      }
+    }
+
     window.runDeepResearchModal = async function(itemOpt, silentTabSwitch = false) {
+      cancelActiveDeepResearch();
+      const mySeq = window._deepResearchSeq;
       const btn = document.getElementById('runDeepResearchBtn');
       const container = document.getElementById('deepResearchContainer');
       const statusEl = document.getElementById('vinDecodeStatus');
+      const tabBadge = document.getElementById('tabBadgeHistory');
       if (statusEl) statusEl.style.display = 'none';
 
       const activeItem = itemOpt || window._activeDossierListingItem || {};
@@ -6001,26 +6014,51 @@
       const yearMatch = regStr.match(/\b(19\d{2}|20\d{2})\b/);
       const year = yearMatch ? Number(yearMatch[1]) : (activeItem.year || 2018);
 
+      // Instant preview if Auto-VIN Sweep already checked this VIN/plate in this session
+      const existingSweep = typeof getSweepForItem === 'function'
+        ? getSweepForItem({ vin, licensePlate: plate, country })
+        : null;
+
       if (btn) {
         btn.disabled = true;
         btn.textContent = 'Scanning…';
       }
+      if (tabBadge) {
+        tabBadge.className = existingSweep?.verdictLevel === 'CRITICAL' ? 'inst-tag danger' : 'inst-tag';
+        tabBadge.textContent = existingSweep ? `${existingSweep.verdictShort.slice(0, 18)}…` : 'Scanning…';
+      }
       if (container) {
-        container.innerHTML = `
-          <div class="receipt-box" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-              <div style="display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--fg);">
-                <span class="autosave-dot"></span>
-                <span>Checking all public VIN, recall, salvage &amp; national EU registries…</span>
-              </div>
-              <span class="inst-tag">EU Safety Gate · DVSA · NHTSA · RDW · DK DMR · SE Reg · Car-Pass · OSINT</span>
+        const previewHtml = existingSweep ? `
+          <div class="receipt-box" style="background:${existingSweep.verdictLevel === 'CRITICAL' ? 'var(--danger-soft)' : 'var(--success-soft)'};border-color:${existingSweep.verdictLevel === 'CRITICAL' ? 'var(--danger-border)' : 'var(--success-border)'};padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:13px;color:${existingSweep.verdictLevel === 'CRITICAL' ? 'var(--danger)' : 'var(--success)'};">Live Sweep Result: ${escHtml(existingSweep.verdictShort)}</strong>
+              <span class="inst-tag">${existingSweep.sourcesCheckedCount || 0} sources checked · ${existingSweep.recallsCount || 0} recalls · ${existingSweep.salvageCount || 0} salvage</span>
             </div>
-            <div class="stream-track" style="height:4px;">
-              <div class="stream-fill skeleton-shimmer" style="width:100%;background:linear-gradient(90deg, var(--accent) 0%, var(--success) 50%, var(--accent) 100%);background-size:200% 100%;"></div>
+            ${existingSweep.registryHighlights?.length ? `<div style="font-size:12px;color:var(--fg-secondary);margin-top:6px;">${existingSweep.registryHighlights.map(h => escHtml(h)).join(' · ')}</div>` : ''}
+          </div>
+        ` : '';
+        container.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${previewHtml}
+            <div class="receipt-box" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <div style="display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--fg);">
+                  <span class="autosave-dot"></span>
+                  <span>Checking 17 worldwide public VIN, police, recall, crash-test &amp; registry sources…</span>
+                </div>
+                <span class="inst-tag">EU RAPEX · Euro NCAP · UK DVSA · NHTSA · CA · AU · RO/SI Police · RDW · DK · SI · SE · OSINT</span>
+              </div>
+              <div class="stream-track" style="height:4px;">
+                <div class="stream-fill skeleton-shimmer" style="width:100%;background:linear-gradient(90deg, var(--accent) 0%, var(--success) 50%, var(--accent) 100%);background-size:200% 100%;"></div>
+              </div>
             </div>
           </div>
         `;
       }
+
+      const ctrl = new AbortController();
+      window._deepResearchAbortCtrl = ctrl;
+      const clientTimer = setTimeout(() => ctrl.abort(), 16000);
 
       try {
         const savedOrKey = localStorage.getItem('argon_openrouter_key') || '';
@@ -6038,10 +6076,14 @@
           openRouterKey: savedOrKey,
           openRouterModel: savedOrModel,
         });
-        const res = await fetch(`/api/deep-research?${params.toString()}&_ts=${Date.now()}`, { cache: 'no-store' });
-        const data = await res.json();
+        const res = await fetch(`/api/deep-research?${params.toString()}&_ts=${Date.now()}`, {
+          cache: 'no-store',
+          signal: ctrl.signal,
+        });
+        const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status} response from deep-research API.` }));
+        if (mySeq !== window._deepResearchSeq) return;
         const rep = data.report || data;
-        if (rep && rep.ok) {
+        if (res.ok && rep && rep.ok) {
           let specsUpdated = false;
           const extSpecs = rep.inspected?.extractedSpecs || {};
           const vd = rep.vinDossier || {};
@@ -6107,13 +6149,40 @@
             fetchCustomCalc();
           }
           renderDeepResearchDashboard(rep);
+        } else {
+          const errMsg = rep?.error || data?.error || `History check returned HTTP ${res.status}.`;
+          if (tabBadge) {
+            tabBadge.className = 'inst-tag warn';
+            tabBadge.textContent = 'Retry';
+          }
+          if (container) {
+            container.innerHTML = `
+              <div class="receipt-box" style="background:var(--warn-soft);border:1px solid var(--warn-border);padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div style="font-size:12.5px;color:var(--fg);"><strong>History &amp; Safety check did not complete:</strong> ${escHtml(errMsg)}</div>
+                <button type="button" class="btn-secondary" style="height:30px;font-size:12px;" onclick="runDeepResearchModal()">Retry Check</button>
+              </div>
+            `;
+          }
         }
       } catch (err) {
+        if (mySeq !== window._deepResearchSeq) return;
+        const isTimeout = err?.name === 'AbortError';
+        if (tabBadge) {
+          tabBadge.className = 'inst-tag warn';
+          tabBadge.textContent = isTimeout ? 'Timed Out' : 'Error';
+        }
         if (container) {
-          container.innerHTML = `<div class="alert-note" style="color:var(--danger);">Deep research probe error: ${err.message}</div>`;
+          container.innerHTML = `
+            <div class="receipt-box" style="background:var(--danger-soft);border:1px solid var(--danger-border);padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div style="font-size:12.5px;color:var(--danger);">${isTimeout ? 'History &amp; Safety lookup timed out after 16s.' : `Deep research probe error: ${escHtml(err?.message || 'Network error')}`}</div>
+              <button type="button" class="btn-secondary" style="height:30px;font-size:12px;" onclick="runDeepResearchModal()">Retry Check</button>
+            </div>
+          `;
         }
       } finally {
-        if (btn) {
+        clearTimeout(clientTimer);
+        if (window._deepResearchAbortCtrl === ctrl) window._deepResearchAbortCtrl = null;
+        if (mySeq === window._deepResearchSeq && btn) {
           btn.disabled = false;
           btn.textContent = 'Re-Scan Sources';
         }
@@ -6140,6 +6209,8 @@
       const rdw = vd.rdwRegistry || null;
       const dkDmr = vd.dkDmrRegistry || null;
       const seReg = vd.seRegistry || null;
+      const siAvto = vd.siAvtologRegistry || null;
+      const roPol = vd.roPoliceStolen || null;
       const carPass = rep.inspected?.extractedSpecs?.carPass || rep.carPass || null;
       const recalls = vd.recalls || [];
       const ownerComplaints = vd.ownerComplaints || [];
@@ -6158,6 +6229,7 @@
       const epa = vd.epaTelemetry || null;
       const ademe = vd.ademeSpecs || null;
       const ncap = vd.ncapSafetyRating || null;
+      const euroNcap = vd.euroNcapRating || null;
       const wmiReg = vd.wmiRegistration || null;
 
       // Update Header VIN pill, Top Strip Verdict KPI, and History Tab Badge
@@ -6244,25 +6316,59 @@
           </div>
         `);
       }
+      if (siAvto) {
+        matchedRegistryCards.push(`
+          <div class="receipt-box" style="background:${siAvto.isStolen || siAvto.isAnomalous ? 'var(--danger-soft)' : '#FFFFFF'};border-color:${siAvto.isStolen || siAvto.isAnomalous ? 'var(--danger-border)' : 'var(--success-border)'};">
+            <div class="section-heading" style="margin-bottom:6px;">
+              <span>🇸🇮 Official Slovenian Govt Registry (OPSI / Avtolog + SI Police)</span>
+              <span class="inst-tag ${siAvto.isStolen || siAvto.isAnomalous ? 'danger' : 'ok'}">${siAvto.isStolen ? 'STOLEN' : siAvto.isAnomalous ? 'ODO ANOMALY' : `${siAvto.odometerHistory?.length || 0} KM LOGS`}</span>
+            </div>
+            <div class="receipt-row"><span class="receipt-label">1st Reg / Owners</span><span class="receipt-val">${escHtml(siAvto.firstRegDate || '—')} (SI ${escHtml(siAvto.firstRegSloveniaDate || '—')}) · ${siAvto.ownerCount ?? '—'} owner(s)${siAvto.isImported ? ' · Imported' : ''}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Odometer &amp; Inspections</span><span class="receipt-val">Latest ${siAvto.latestMileageKm ? `${siAvto.latestMileageKm.toLocaleString()} km` : '—'} · ${siAvto.inspections?.length || 0} MOT records · Stolen: ${siAvto.isStolen ? 'YES!' : 'No'}</span></div>
+            <div class="receipt-row"><span class="receipt-label">Engine / Euro / Link</span><span class="receipt-val">${escHtml([siAvto.engineCode, siAvto.euroNorm].filter(Boolean).join(' · ') || '—')} · <a href="${escHtml(siAvto.url)}" target="_blank" rel="noopener" style="text-decoration:underline;">Open Avtolog ↗</a></span></div>
+          </div>
+        `);
+      }
+      if (roPol?.stolen) {
+        matchedRegistryCards.push(`
+          <div class="receipt-box" style="background:var(--danger-soft);border-color:var(--danger-border);">
+            <div class="section-heading" style="margin-bottom:6px;">
+              <span>🇷🇴 Romanian National Police (Poliția Română) Stolen Registry</span>
+              <span class="inst-tag danger">ACTIVELY STOLEN</span>
+            </div>
+            <div class="receipt-row"><span class="receipt-label">Police Record</span><span class="receipt-val">${escHtml(roPol.vehicleDesc || rep.vin)} · Plate ${escHtml(roPol.plate || '—')} · <a href="${escHtml(roPol.url)}" target="_blank" rel="noopener" style="text-decoration:underline;color:var(--danger);">Verify Police Notice ↗</a></span></div>
+          </div>
+        `);
+      }
 
-      // Country-aware official 1-click links for protected/CAPTCHA national portals
+      // Country-aware official 1-click links for protected/CAPTCHA worldwide portals
       const portalButtons = [
         rep.vin ? `<a href="https://${escHtml(rep.vin.toLowerCase())}.saleshistory.org/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SalesHistory ↗</a>` : '',
         rep.vin ? `<a href="https://en.bidfax.info/?s=${encodeURIComponent(rep.vin)}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">BidFax ↗</a>` : '',
         freeLinks.autodnaPreCheck ? `<a href="${escHtml(freeLinks.autodnaPreCheck)}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">autoDNA ↗</a>` : '',
         freeLinks.carverticalPreCheck ? `<a href="${escHtml(freeLinks.carverticalPreCheck)}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">carVertical ↗</a>` : '',
+        `<a href="${escHtml(freeLinks.euroNcap || 'https://www.euroncap.com/en/ratings-rewards/latest-safety-ratings/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">Euro NCAP ↗</a>`,
         `<a href="${escHtml(freeLinks.deKbaRecalls || 'https://www.kba-online.de/rrdb/buerger/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">DE KBA Recalls ↗</a>`,
         `<a href="${escHtml(freeLinks.euSafetyGate || 'https://ec.europa.eu/safety-gate-alerts/screen/search')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">EU Safety Gate ↗</a>`,
+        `<a href="${escHtml(freeLinks.australiaRecalls || 'https://www.vehiclerecalls.gov.au/recalls/browse-all-recalls')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">AU Recalls ↗</a>`,
+        `<a href="${escHtml(freeLinks.romaniaPoliceStolen || 'https://politiaromana.ro/ro/auto-furate')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">RO Police Stolen ↗</a>`,
+        `<a href="${escHtml(freeLinks.czechPoliceStolen || 'https://aplikace.policie.cz/patrani-vozidla/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">CZ Police Stolen ↗</a>`,
+        `<a href="${escHtml(freeLinks.italyPoliceStolen || 'https://crimnet.dcpc.interno.gov.it/crimnet/ricerca-targhe-telai-rubati-smarriti')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">IT Police Stolen ↗</a>`,
+        `<a href="${escHtml(freeLinks.hungaryPoliceStolen || 'https://www.police.hu/hu/koral/kozutijarmu-korozesek')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">HU Police Stolen ↗</a>`,
+        `<a href="${escHtml(freeLinks.usNicbVinCheck || 'https://www.nicb.org/vincheck')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">US NICB Theft ↗</a>`,
+        `<a href="${escHtml(freeLinks.canadaCpicStolen || 'https://app.cpic-cipc.ca/English/searchformvin.cfm')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">CA CPIC Stolen ↗</a>`,
         `<a href="${escHtml(freeLinks.dutchRdwGov || 'https://ovi.rdw.nl/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">NL RDW ↗</a>`,
         `<a href="${escHtml(freeLinks.denmarkDmr || 'https://motorregister.skat.dk/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">DK DMR ↗</a>`,
         `<a href="${escHtml(freeLinks.swedenCarInfo || 'https://fu-regnr.transportstyrelsen.se/extweb')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SE Registry ↗</a>`,
+        `<a href="${escHtml(freeLinks.sloveniaAvtolog || 'https://avtolog.si/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SI Avtolog ↗</a>`,
         `<a href="https://historiapojazdu.gov.pl/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">PL CEPiK ↗</a>`,
         `<a href="https://www.kontrolatachometru.cz/" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">CZ STK ↗</a>`,
-        `<a href="${escHtml(freeLinks.sloveniaAvtolog || 'https://avtolog.si/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">SI Avtolog ↗</a>`,
+        `<a href="${escHtml(freeLinks.estoniaLkf || 'https://lkf.ee/kahjukontroll')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">EE LKF Crash ↗</a>`,
         `<a href="${escHtml(freeLinks.franceHistovec || 'https://histovec.interieur.gouv.fr/histovec/acheteur')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">FR HistoVec ↗</a>`,
         `<a href="${escHtml(freeLinks.italyPortale || 'https://www.ilportaledellautomobilista.it/web/portale-automobilista/verifica-ultima-revisione')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">IT Revisione ↗</a>`,
         `<a href="${escHtml(freeLinks.spainDgt || 'https://sede.dgt.gob.es/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">ES DGT ↗</a>`,
-        `<a href="https://www.lkf.ee/en/vin-inquiry" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">EE LKF Crash ↗</a>`,
+        `<a href="${escHtml(freeLinks.ukMotCheck || 'https://www.check-mot.service.gov.uk/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">UK MOT ↗</a>`,
+        `<a href="${escHtml(freeLinks.norwayVegvesen || 'https://www.vegvesen.no/kjoretoy/kjop-og-salg/kjoretoyopplysninger/')}" target="_blank" rel="noopener" class="btn-secondary" style="height:28px;font-size:11px;padding:0 9px;">NO Vegvesen ↗</a>`,
       ].filter(Boolean).join('');
 
       // TAB 1: HISTORY & SAFETY (DECLUTTERED, SCANNABLE, HISTORY-FIRST!)
@@ -6374,12 +6480,12 @@
             </div>
           ` : ''}
 
-          <!-- 5. SAFETY RECALLS & DEFECT CAMPAIGNS (5 OFFICIAL AUTHORITIES) -->
+          <!-- 5. SAFETY RECALLS & DEFECT CAMPAIGNS (6 WORLDWIDE OFFICIAL AUTHORITIES) -->
           <div>
             <div class="section-heading" style="margin-bottom:8px;">
-              <span>OFFICIAL SAFETY RECALLS &amp; DEFECT NOTICES (EU SAFETY GATE · UK DVSA · NL RDW · US NHTSA · CANADA VRDB)</span>
+              <span>OFFICIAL WORLDWIDE SAFETY RECALLS (EU SAFETY GATE · UK DVSA · NL RDW · US NHTSA · CANADA VRDB · AUSTRALIA RECALLS)</span>
               <span class="inst-tag ${vd.criticalDoNotDriveRecallsCount > 0 ? 'danger' : recalls.length > 0 ? 'warn' : 'ok'}">
-                ${recalls.length} RECALL${recalls.length === 1 ? '' : 'S'} · ${vd.ownerComplaintsCount || 0} ODI
+                ${recalls.length} RECALL${recalls.length === 1 ? '' : 'S'} · ${vd.ownerComplaintsCount || 0} ODI${euroNcap?.stars ? ` · ${euroNcap.stars}★ EURO NCAP` : ''}
               </span>
             </div>
             ${recalls.length > 0 ? `
@@ -6400,7 +6506,7 @@
               </div>
             ` : `
               <div class="receipt-box" style="font-size:12px;color:var(--success);background:var(--success-soft);border-color:var(--success-border);">
-                ✓ Zero active recall notices matched across EU Safety Gate (RAPEX), UK DVSA, NL RDW, US NHTSA DOT, and Transport Canada.
+                ✓ Zero active recall notices matched across EU Safety Gate (RAPEX), UK DVSA, NL RDW, US NHTSA DOT, Transport Canada, and Australian Dept. of Infrastructure.
               </div>
             `}
           </div>
@@ -6465,11 +6571,12 @@
               <div class="receipt-box" style="background:#FFFFFF;">
                 <div class="section-heading" style="margin-bottom:6px;">
                   <span>Official Emissions (EU WLTP / EPA) &amp; Crash Safety</span>
-                  ${ncap?.overallStars ? `<span class="inst-tag ok">${ncap.overallStars}★ NCAP</span>` : ''}
+                  ${euroNcap?.stars ? `<span class="inst-tag ok">${euroNcap.stars}★ EURO NCAP</span>` : ncap?.overallStars ? `<span class="inst-tag ok">${ncap.overallStars}★ US NCAP</span>` : ''}
                 </div>
+                <div class="receipt-row"><span class="receipt-label">Euro NCAP Crash Test</span><span class="receipt-val">${euroNcap?.stars ? `${euroNcap.stars}/5★ (${euroNcap.ratingYear || 'EU'}) · Adult ${euroNcap.adultOccupantPct ?? '—'}% · Child ${euroNcap.childOccupantPct ?? '—'}% · VRU ${euroNcap.vulnerableRoadUsersPct ?? '—'}% · Assist ${euroNcap.safetyAssistPct ?? '—'}%${euroNcap.rescueSheetUrl ? ` · <a href="${escHtml(euroNcap.rescueSheetUrl)}" target="_blank" rel="noopener" style="text-decoration:underline;">Rescue Sheet ↗</a>` : ''}` : 'Not rated by Euro NCAP'}</span></div>
                 <div class="receipt-row"><span class="receipt-label">FR Govt ADEME EU WLTP</span><span class="receipt-val">${ademe?.co2MinGkm ? `${ademe.co2MinGkm}${ademe.co2MaxGkm && ademe.co2MaxGkm !== ademe.co2MinGkm ? `–${ademe.co2MaxGkm}` : ''} g/km · ${ademe.lPer100Min || '—'} L/100km` : 'Not in current ADEME trim set'}</span></div>
                 <div class="receipt-row"><span class="receipt-label">US EPA Laboratory CO₂</span><span class="receipt-val">${epa?.co2Gkm ? `${epa.co2Gkm} g/km · ${epa.lPer100Km} L/100km (${epa.combMpg} MPG)` : '—'}</span></div>
-                <div class="receipt-row"><span class="receipt-label">NHTSA NCAP Crash Test</span><span class="receipt-val">${ncap?.overallStars ? `${ncap.overallStars}/5★ Overall (Front ${ncap.frontCrashStars || '—'}★ · Side ${ncap.sideCrashStars || '—'}★ · Rollover ${ncap.rolloverPossibilityPct ?? '—'}%)` : 'Not tested by US NCAP'}</span></div>
+                <div class="receipt-row"><span class="receipt-label">US NHTSA NCAP Crash</span><span class="receipt-val">${ncap?.overallStars ? `${ncap.overallStars}/5★ Overall (Front ${ncap.frontCrashStars || '—'}★ · Side ${ncap.sideCrashStars || '—'}★ · Rollover ${ncap.rolloverPossibilityPct ?? '—'}%)` : 'Not tested by US NCAP'}</span></div>
                 <div class="receipt-row"><span class="receipt-label">EU Price vs. Cohort Median</span><span class="receipt-val">${mkt.euCohortMedianEur ? `€${Number(mkt.priceEur || 0).toLocaleString()} vs €${mkt.euCohortMedianEur.toLocaleString()} (${mkt.priceDeviationPct > 0 ? '+' : ''}${mkt.priceDeviationPct}%)` : 'In line with cohort'}</span></div>
                 <div class="receipt-row"><span class="receipt-label">Seller &amp; Ad Lifecycle</span><span class="receipt-val">${escHtml([sellerProf.sellerName || sellerProf.sellerType, adLife.daysOnMarket != null ? `${adLife.daysOnMarket}d on market` : null].filter(Boolean).join(' · ') || '—')}</span></div>
               </div>
@@ -7084,10 +7191,12 @@
       calcModal.classList.add('open');
     });
     document.getElementById('closeModalBtn').addEventListener('click', () => {
+      cancelActiveDeepResearch();
       calcModal.classList.remove('open');
     });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        cancelActiveDeepResearch();
         calcModal.classList.remove('open');
         radarModal.classList.remove('open');
         compareModal.classList.remove('open');

@@ -33,6 +33,11 @@ import {
   extractVinsFromText,
   scanHtmlForVinAndSpecs,
   parseEuSafetyGateXml,
+  lookupSloveniaAvtologByVin,
+  lookupRomaniaPoliceStolenByVin,
+  lookupEuroNcapRating,
+  lookupAustraliaVehicleRecalls,
+  prewarmEuSafetyGate,
 } from './vin-decoder.mjs';
 
 const tests = [];
@@ -929,6 +934,16 @@ test('decodeVin fastLocal resolves EU VDS patterns (VW Golf, Mercedes C-Class, C
   const c8 = await decodeVin('1G1YB2D40T5100394', 2026, { fastLocal: true });
   assert.equal(c8.make, 'Chevrolet');
   assert.equal(c8.model, 'Corvette');
+});
+
+test('worldwide VIN intelligence lookup modules handle invalid/empty inputs cleanly without throwing', async () => {
+  assert.equal(typeof prewarmEuSafetyGate, 'function');
+  assert.equal(await lookupSloveniaAvtologByVin(''), null);
+  assert.equal(await lookupSloveniaAvtologByVin('INVALID'), null);
+  assert.equal(await lookupRomaniaPoliceStolenByVin(''), null);
+  assert.equal(await lookupRomaniaPoliceStolenByVin('INVALID'), null);
+  assert.equal(await lookupEuroNcapRating({ make: '', model: '' }), null);
+  assert.deepEqual(await lookupAustraliaVehicleRecalls({ make: '', model: '' }), []);
 });
 
 // ---------------------------------------------------------------- runner

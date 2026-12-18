@@ -1,7 +1,7 @@
 # Argon EU-27 Car Sourcing, Public VIN Intelligence & Greek Import Customs — Knowledge Base
 
 **Last Updated:** `2026-12-18`
-**Build:** `v6.6-eu27-56-portals-zero-cold-timeout`
+**Build:** `v6.7-worldwide-17-source-vin-zero-hang`
 **Statutory Framework:** `ν. 5222/2025 Άρθ. 135–158 • ν. 5313/2026 Άρθ. 10–11 • ΑΑΔΕ Α.1203/2019–Α.1019/2026 • Ε.2036 & Ε.2039/2026 • ν. 5144/2024 • ν. 5177/2025`
 
 ## 1. Mission & Core Philosophy
@@ -54,34 +54,39 @@ All 56 portals run live and strictly uncached in parallel via coalesced SSE `/se
 
 ### Confirmed Blockers (Intentionally NOT Bypassed)
 - **Cloudflare / DataDome / WAF / 403 / 429:** `lacentrale.fr`, `leboncoin.fr`, `tipcars.com`, `cars.cz`, `autoplac.pl`, `hasznaltauto.hu`, `autocasion.com`, `milanuncios.com`, `autosupermarket.it`, `autowereld.nl`, `gocar.be`, `publi24.ro`, `autohero.com`, `wayke.se`, `donedeal.ie`, `carzone.ie`, `bazaraki.com`, `finder.porsche.com` (429), `autouncle.de` (403 CF).
-- **CAPTCHA / PoW / Login-Gated Official Registries (1-Click Links Provided Only):** German KBA `rrdb/buerger` (`api/altcha` PoW), Polish `historiapojazdu.gov.pl` (CEPiK 3-key copy provided), Czech `kontrolatachometru.cz` (CAPTCHA) & `api.dataovozidlech.cz` (401 API key), Slovak `ko.sk`/`rpzv.sk`, French `histovec.interieur.gouv.fr`, Italian `ilportaledellautomobilista.it`, Slovenian `avtolog.si`, Estonian `lkf.ee`.
+- **CAPTCHA / PoW / Login-Gated Official Registries (1-Click Links Provided Only):** German KBA `rrdb/buerger` (`api/altcha` PoW), Polish `historiapojazdu.gov.pl` (CEPiK 3-key copy provided), Czech `kontrolatachometru.cz` (CAPTCHA) & `api.dataovozidlech.cz` (401 API key), Czech Police `aplikace.policie.cz` (datacenter ECONNRESET), Italian Police `crimnet.dcpc.interno.gov.it` (TLS/CAPTCHA), Hungarian Police `police.hu` (CAPTCHA), Canadian RCMP CPIC (form/geofence), US NICB VINCheck (CF 403), Slovak `ko.sk`/`rpzv.sk`, French `histovec.interieur.gouv.fr`, Italian `ilportaledellautomobilista.it`, Estonian `lkf.ee/kahjukontroll` (CAPTCHA), UK MOT `check-mot.service.gov.uk` (Imperva WAF), Norway `vegvesen.no` (401 BankID key), NZ NZTA Recalls (403 WAF), EU EEA Discodata (503).
 - **Intentionally Excluded Non-EU Markets:** UK (`autotrader.co.uk`, `hey.car`), Switzerland (`autoscout24.ch`), Norway (`finn.no`).
 
 ---
 
-## 3. Exhaustive Public VIN & Plate Intelligence Pipeline (`vin-decoder.mjs`)
+## 3. Exhaustive Worldwide Public VIN & Plate Intelligence Pipeline (`vin-decoder.mjs`)
 
-Every discovered VIN (and EU license plate) is checked **fresh and strictly uncached** across **13+ open public databases** (`runPublicVinSweepItem` & `runDeepVehicleResearch`), with automatic make/model propagation from listing titles and EU VDS chassis patterns so 100% of European-spec VINs (including `WVWZZZ...`/`WDD...`/`W1K...`) resolve all safety recall & WLTP emissions authorities:
+Every discovered VIN (and EU license plate) is checked **fresh and strictly uncached** across **17 live open worldwide public databases** (`runPublicVinSweepItem` & `runDeepVehicleResearch`) with **full-body `AbortController` timeouts** (`fetchTextWithTimeout` / `fetchJsonWithTimeout`, never clearing timers before `.text()`/`.json()`), background EU Safety Gate pre-warming (`prewarmEuSafetyGate()` + 2.0s live race cap + 10.5s singleton ceiling), parallel `inspectListingPage` + `buildFreeVinHistoryDossier` + `probeOpenWebVinOsint`, a hard `4.6s` parallel-stage budget, and a `12s` server / `16s` client safety guard so History & Safety never hangs:
 
 1. **ISO 3779 Chassis & Anti-Masking Forensics:** WMI/VDS/VIS validation, check-digit math, synthetic/placeholder VIN detector (`cleanVin` + `verifyVinCheckDigit`).
 2. **US DOT NHTSA vPIC Extended OEM Build Sheet (`DecodeVinValuesExtended`) & Corporate WMI (`DecodeWMI`):** 140+ factory fields (assembly plant, engine code, displacement, GVWR, ADAS, restraint/airbags, LHD/RHD steering).
-3. **Danish Official Motorregister — DMR + Synsrapporter + Insurance + Tinglysning Court Liens (`lookupDanishDmrByVinOrPlate`):** Queried automatically on **every 17-char VIN** (and DK plate) via Tjekbil public v3 DMR API — returns full Danish inspection history (`rapporter`), mileage logs, official suspicious-odometer flag (`mistaenkeligtKmStand`), insurer history, EU type approval, and court-registered debt liens/bankruptcy!
-4. **Dutch Government RDW 8-Table OpenData (`lookupDutchRdwByKenteken`):** `m9d7-ebf2` (WOK damage inspection block `wacht_op_keuren`, stolen indicator, catalog MSRP, BPM, odometer verdict `Logisch`/`Onlogisch`, EU type approval), `8ys7-d773` (CO₂/Euro), `sgfe-77wx` (APK inspection history), `a34c-vvps` + `hx2c-gt7k` (historical APK defects joined to Dutch descriptions), `t49b-isb7` + `j9yg-7rg9` + `9ihi-jgpf` (specific RDW recall campaigns & open/repaired status), `vezc-m2t6`, `3huj-srit`, `7ug8-2dtt`.
-5. **Swedish Official Transportstyrelsen / Besiktning Registry (`lookupSwedishCarInfoByPlate`):** Live extraction from `car.info/en-se/license-plate/S/{PLATE}` — full chronological Swedish odometer history (`datasetMileageWithUnofficial`), owner count, domestic vs imported flag, inspection valid-to date, CO₂, new MSRP SEK!
-6. **Belgian Official Car-Pass VHR (`lookupBelgianCarPass`):** Certified Belgian odometer timeline, post-accident inspection requirement flag, Euro class, CO₂ (graceful Cloudflare guard).
-7. **FIVE Official Government Safety Recall Authorities (Merged & Deduplicated):**
-   - **European Commission EU Safety Gate (RAPEX):** Live weekly XML archive (no disk cache; 10-min in-memory single-flight dedup only) + EU whole-vehicle type-approval matching.
+3. **Romanian National Police Stolen Vehicle Registry (`lookupRomaniaPoliceStolenByVin`):** Official live EU Member State police stolen VIN search (`politiaromana.ro/ro/auto-furate?serie=<VIN>`, zero CAPTCHA, exact `Serie caroserie` card match, instant HIGH_RISK alert when actively stolen).
+4. **Slovenian Government Open Data + Slovenian Police Stolen Check (`lookupSloveniaAvtologByVin`):** Global VIN check via `avtolog.si` (OPSI open data) — returns full historical odometer readings (`#km_data`), technical inspections (`Tehnični pregledi`), owner count, import status, rollback anomaly flag (`is_anomalous`), critical MOT defect flag, and Slovenian Police stolen status (`is_stolen`).
+5. **Danish Official Motorregister — DMR + Synsrapporter + Insurance + Tinglysning Court Liens (`lookupDanishDmrByVinOrPlate`):** Queried automatically on **every 17-char VIN** (and DK plate) via Tjekbil public v3 DMR API — returns full Danish inspection history (`rapporter`), mileage logs, official suspicious-odometer flag (`mistaenkeligtKmStand`), insurer history, EU type approval, and court-registered debt liens/bankruptcy!
+6. **Dutch Government RDW 8-Table OpenData (`lookupDutchRdwByKenteken`):** `m9d7-ebf2` (WOK damage inspection block `wacht_op_keuren`, stolen indicator, catalog MSRP, BPM, odometer verdict `Logisch`/`Onlogisch`, EU type approval), `8ys7-d773` (CO₂/Euro), `sgfe-77wx` (APK inspection history), `a34c-vvps` + `hx2c-gt7k` (historical APK defects joined to Dutch descriptions), `t49b-isb7` + `j9yg-7rg9` + `9ihi-jgpf` (specific RDW recall campaigns & open/repaired status), `vezc-m2t6`, `3huj-srit`, `7ug8-2dtt`.
+7. **Swedish Official Transportstyrelsen / Besiktning Registry (`lookupSwedishCarInfoByPlate`):** Live extraction from `car.info/en-se/license-plate/S/{PLATE}` — full chronological Swedish odometer history (`datasetMileageWithUnofficial`), owner count, domestic vs imported flag, inspection valid-to date, CO₂, new MSRP SEK!
+8. **Belgian Official Car-Pass VHR (`lookupBelgianCarPass`):** Certified Belgian odometer timeline, post-accident inspection requirement flag, Euro class, CO₂ (graceful Cloudflare guard).
+9. **SIX Worldwide Government Safety Recall Authorities (Merged & Deduplicated):**
+   - **European Commission EU Safety Gate (RAPEX):** Pre-warmed on boot + live 24-week XML archive (non-blocking 2.0s live race cap, 10.5s singleton guard) + EU type-approval matching.
    - **UK GOV.UK DVSA Vehicle Recalls (`check-vehicle-recalls.service.gov.uk`):** Live European-spec safety recall catalog with dynamic official GOV.UK manufacturer resolution (`VW`, `MERCEDES-BENZ CARS UK LTD`, exact-case model slugs) & remedies.
    - **US DOT NHTSA Safety Recalls (`api.nhtsa.gov/recalls/recallsByVehicle`):** Including `parkIt` / `parkOutSide` Do-Not-Drive severity.
    - **Transport Canada Official VRDB (`data.tc.gc.ca/v1.3/...`):** Live JSON recall search + recall-summary details & units affected.
+   - **Australian Government Dept. of Infrastructure Vehicle Recalls (`lookupAustraliaVehicleRecalls`):** Live `vehiclerecalls.gov.au` Asia-Pacific/global OEM recall campaigns strictly filtered by make, model, year range, and publication year.
    - **NL RDW Specific Vehicle Recalls:** Per-vehicle open/completed status.
-8. **US DOT NHTSA ODI Owner Defect Complaints + Exact VDS+Year VIN-Prefix Matching** + **NHTSA NCAP 5-Star Crash Safety & Defect Investigation Count**.
-9. **TWO Official Government Emissions Databases:**
-   - **French Government ADEME Car Labelling (`data.ademe.fr`):** Official EU WLTP CO₂ (g/km), L/100km, mass, power.
-   - **US EPA FuelEconomy.gov:** Laboratory tailpipe CO₂, MPG/L/100km, gas-guzzler flag.
-10. **Open-Web Salvage Auction & Stolen Vehicle OSINT (`probeOpenWebVinOsint`):** Direct `https://{vin}.saleshistory.org/` (Copart/IAAI pre-repair crash photos, Lot #, final bid, damage, Run & Drive, title doc, body color) + live Bing Web (`<cite>` & redirect decoding) + DuckDuckGo HTML (+ Playwright fallback) + Bid-Cars/BadVIN parsers.
-11. **12-Language Seller Disclosure NLP, Contradiction Lie Detector & Two-Phase US→EU Odometer Rollback / Miles-as-Km Fraud Detector** + **Cross-Portal EU-27 Sighting & Discrepancy Audit**.
-12. **16 Country-Aware Official Portal Deep-Links** for CAPTCHA/portal-gated registries (DE KBA, EU Safety Gate, NL RDW, DK DMR, SE Transportstyrelsen, PL CEPiK w/ 3-key copy, CZ STK, SI Avtolog, EE LKF, SK KO, FR HistoVec, IT Revisione, ES DGT, AutoDNA, CarVertical).
+10. **TWO Official Crash-Test Authorities:**
+    - **Euro NCAP Official JSON API (`lookupEuroNcapRating`):** Live `/api/search` + `/api/CarListRoute?path=/assessments&model.code=...` returning 1–5★ European rating, Adult/Child/Vulnerable Road Users/Safety Assist %, tested variant, and Firefighter Rescue Sheet PDF link.
+    - **US DOT NHTSA NCAP 5-Star Crash Safety + ODI Owner Defect Complaints (w/ Exact VDS+Year VIN-Prefix Match) & Defect Investigation Count**.
+11. **TWO Official Government Emissions Databases:**
+    - **French Government ADEME Car Labelling (`data.ademe.fr`):** Official EU WLTP CO₂ (g/km), L/100km, mass, power.
+    - **US EPA FuelEconomy.gov:** Laboratory tailpipe CO₂, MPG/L/100km, gas-guzzler flag.
+12. **Open-Web Salvage Auction & Stolen Vehicle OSINT (`probeOpenWebVinOsint`):** Direct `https://{vin}.saleshistory.org/` (Copart/IAAI pre-repair crash photos, Lot #, final bid, damage, Run & Drive, title doc, body color) + live Bing Web (`<cite>` & redirect decoding) + DuckDuckGo HTML + Bid-Cars/BadVIN parsers.
+13. **12-Language Seller Disclosure NLP, Contradiction Lie Detector & Two-Phase US→EU Odometer Rollback / Miles-as-Km Fraud Detector** + **Cross-Portal EU-27 Sighting & Discrepancy Audit**.
+14. **26 Worldwide Official Portal Deep-Links** for CAPTCHA/police/eID-gated registries (Euro NCAP, DE KBA, EU Safety Gate, AU Recalls, RO/CZ/IT/HU Police Stolen, US NICB, CA CPIC, NL RDW, DK DMR, SE Transportstyrelsen, SI Avtolog, PL CEPiK w/ 3-key copy, CZ STK, EE LKF, FR HistoVec, IT Revisione, ES DGT, UK MOT, NO Vegvesen, SalesHistory, BidFax, AutoDNA, CarVertical).
 
 ---
 
