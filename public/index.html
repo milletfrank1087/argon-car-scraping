@@ -3414,7 +3414,7 @@
       <section class="search-shell" id="searchShell">
         <div class="idle-heading">
           <h1>EU-27 Car Radar, Public VIN History &amp; Greek Import Cost</h1>
-          <p>Strictly <strong>EU-27 Member States</strong> (zero UK, CH, NO non-EU tariffs) across <span id="idlePortalCount">68 connected EU-27</span> live portals covering <strong>all 27 EU Member States</strong> (zero static snapshots or fallbacks). Automatically extracts VINs &amp; plates, sweeps <strong>every discovered VIN &amp; plate</strong> across 20 worldwide public safety, salvage, theft &amp; national registries (EU Safety Gate, DE KBA 8,000+ Recalls, Euro NCAP, UK DVSA, NHTSA, Transport Canada, AU Recalls, GR OpenCar, NL RDW, DK DMR, SI Avtolog, SE Transportstyrelsen, BE Car-Pass, RO Police, ADEME WLTP, Copart 5-Country &amp; OSINT), and computes Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
+          <p>Strictly <strong>EU-27 Member States</strong> (zero UK, CH, NO non-EU tariffs) across <span id="idlePortalCount">76 connected EU-27</span> live portals covering <strong>all 27 EU Member States</strong> (zero static snapshots or fallbacks). Automatically extracts VINs &amp; plates, sweeps <strong>every discovered VIN &amp; plate</strong> across 20 worldwide public safety, salvage, theft &amp; national registries (EU Safety Gate, DE KBA 8,000+ Recalls, Euro NCAP, UK DVSA, NHTSA, Transport Canada, AU Recalls, GR OpenCar, NL RDW, DK DMR, SI Avtolog, SE Transportstyrelsen, BE Car-Pass, RO Police, ADEME WLTP, Copart 5-Country &amp; OSINT), and computes Greek customs (ν. 5222/2025 &amp; ν. 5313/2026).</p>
         </div>
 
         <form id="searchForm">
@@ -4061,7 +4061,7 @@
         return;
       }
       if (banner) banner.classList.add('visible');
-      if (statusEl) statusEl.textContent = `Sweeping ${targets.length} discovered VINs & EU plates across 13 public databases…`;
+      if (statusEl) statusEl.textContent = `Sweeping ${targets.length} discovered VINs & EU plates across 20 public databases…`;
       if (statsEl) statsEl.textContent = `0 / ${targets.length} checked`;
       if (fillEl) fillEl.style.width = '4%';
 
@@ -4881,7 +4881,7 @@
           resolve();
         };
 
-        // Client-side 38s watchdog (well above server 19s deadline) so the UI can NEVER remain stuck on "Scanning…"
+        // Client-side 45s watchdog (well above server 22s deadline) so the UI can NEVER remain stuck on "Scanning…"
         activeSearchWatchdog = setTimeout(() => {
           if (mySeq !== activeSearchSeq || finished) return;
           if (activeEventSource === es) {
@@ -4896,7 +4896,7 @@
           renderListings();
           if (cnt > 0 && currentData?.listings) startAutoVinSweep(currentData.listings);
           doneOnce();
-        }, 38000);
+        }, 45000);
 
         es.addEventListener('quota_exceeded', (ev) => {
           if (mySeq !== activeSearchSeq) return;

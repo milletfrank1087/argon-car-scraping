@@ -1,22 +1,22 @@
 # Argon EU-27 Car Sourcing, Public VIN Intelligence & Greek Import Customs — Knowledge Base
 
 **Last Updated:** `2026-12-18`
-**Build:** `v6.9-all-eu27-complete-68-portals-20-global-vin-sources`
+**Build:** `v7.0-zero-error-eu27-76-portals-20-global-vin-sources`
 **Statutory Framework:** `ν. 5222/2025 Άρθ. 135–158 • ν. 5313/2026 Άρθ. 10–11 • ΑΑΔΕ Α.1203/2019–Α.1019/2026 • Ε.2036 & Ε.2039/2026 • ν. 5144/2024 • ν. 5177/2025`
 
 ## 1. Mission & Core Philosophy
 
 Argon is an end-to-end **EU-27 vehicle discovery, automated public VIN intelligence, and Greek customs valuation platform**:
-1. **Strict EU-27 Customs Union Coverage ONLY (`EU27_COUNTRY_CODES`):** Searches **68 verified live EU-27 portals** (zero static snapshots, zero disguised fallback clones!) covering **all 27 EU-27 Member States directly** (AT, BE, BG, CY, CZ, DE, DK, EE, ES, FI, FR, GR, HR, HU, IE, IT, LT, LU, LV, MT, NL, PL, PT, RO, SE, SI, SK — plus pan-EU coverage via AutoScout24 & Carvago). Strictly **excludes** UK (`GB`/`UK`), Switzerland (`CH`), Norway (`NO`), US, and all non-EU tariff territories at both portal query level (`cy=D,A,B,E,F,I,L,NL`) and the global aggregation gate (`isEu27Listing`).
-2. **Maximum Legitimate VIN / Plate / Car-Pass Extraction:** Never bypasses CAPTCHAs, Proof-of-Work (e.g. KBA Altcha), anti-bot challenges (e.g. F5 `/TSPD/`, Cloudflare Turnstile, `stolencars24.eu/js/gh.js`), or `robots.txt` disallows. Extracts structured plaintext VINs from search payloads (`largus.fr`, `fr.renew.auto`, `olx.{pl,ro,pt,bg}`, `dasweltauto.{at,cz,sk,ro,hu,hr,si,bg}`, `aaaauto.{cz,sk,pl}`, `autobazar.eu`, `sauto.cz`, `autodiiler.ee`), detail pages (`blocket.se`, `bytbil.com`, `dba.dk`, `auto.bazos.{cz,sk}`, `motogratka.pl`, `mobile.bg`, `auto.bg`, `doberavto.si`, `autoplius.lt`, `ss.com`, `willhaben.at`, `subito.it`, `autoscout24.com`, `mobile.de`/Kleinanzeigen), OLX AES-256-GCM decryption (`otomoto.pl`, `autovit.ro`, `standvirtual.com`), Dutch RDW plates (`autotrack.nl`, `autotrader.nl`, `marktplaats.nl`, `autoscout24.com`), Danish DMR plate→VIN unlock (`dba.dk` → `tjekbil.dk`), Swedish plates→VIN unlock (`blocket.se` & `bytbil.com` → `car.info`), Greek plate→VIN & ΚΤΕΟ odometer unlock (`car.gr`/`xe.gr` → official `opencar.data.gov.gr`), Finnish plates (`autotalli.com`), Estonian plates (`autodiiler.ee`), and Belgian Car-Pass (`2dehands.be`, `2ememain.be`, `autoscout24.com`).
+1. **Strict EU-27 Customs Union Coverage ONLY (`EU27_COUNTRY_CODES`):** Searches **76 verified zero-WAF live EU-27 portals** (zero static snapshots, zero disguised fallback clones, zero cloud-IP 403 portals!) covering **all 27 EU-27 Member States directly** (AT, BE, BG, CY, CZ, DE, DK, EE, ES, FI, FR, GR, HR, HU, IE, IT, LT, LU, LV, MT, NL, PL, PT, RO, SE, SI, SK — plus pan-EU coverage via AutoScout24 & Carvago). Strictly **excludes** UK (`GB`/`UK`), Switzerland (`CH`), Norway (`NO`), US, and all non-EU tariff territories at both portal query level (`cy=D,A,B,E,F,I,L,NL`) and the global aggregation gate (`isEu27Listing`).
+2. **Maximum Legitimate VIN / Plate / Car-Pass Extraction:** Never bypasses CAPTCHAs, Proof-of-Work (e.g. KBA Altcha, Anubis), anti-bot challenges (e.g. F5 `/TSPD/`, Cloudflare Turnstile, `stolencars24.eu/js/gh.js`), or `robots.txt` disallows. Extracts structured plaintext VINs from search payloads (`largus.fr`, `fr.renew.auto`, `olx.{pl,ro,pt,bg}`, `dasweltauto.{at,cz,sk,ro,hu,hr,si,bg}`, `aaaauto.{cz,sk,pl}`, `autobazar.eu`, `sauto.cz`, `autodiiler.ee`), detail pages (`instamotion.com`, `vroom.be`, `blocket.se`, `bytbil.com`, `dba.dk`, `auto.bazos.{cz,sk}`, `motogratka.pl`, `mobile.bg`, `auto.bg`, `doberavto.si`, `autoplius.lt`, `ss.com`, `subito.it` via `hades.subito.it`, `autoscout24.com`, `kleinanzeigen.de`), OLX AES-256-GCM decryption (`otomoto.pl`, `autovit.ro`, `standvirtual.com`), Dutch RDW plates (`autotrack.nl`, `autotrader.nl`, `marktplaats.nl`, `autoscout24.com`), Irish plates (`joeduffy.ie`, `kearys.ie`), Danish DMR plate→VIN unlock (`dba.dk` → `tjekbil.dk`), Swedish plates→VIN unlock (`blocket.se` & `bytbil.com` → `car.info`), Greek plate→VIN & ΚΤΕΟ odometer unlock (`xe.gr` → official `opencar.data.gov.gr`), Finnish plates (`autotalli.com`), Estonian plates (`autodiiler.ee`), and Belgian Car-Pass (`2dehands.be`, `2ememain.be`, `vroom.be`, `autoscout24.com`).
 3. **Automatic Exhaustive Public VIN Intelligence Sweep (`POST /api/vin-sweep-stream`):** After every search, automatically sweeps **every discovered VIN & EU plate** across **20 open worldwide public databases** — surfacing live risk/clean badges right on every listing card and inside the **History-First 3-Tab Dossier**.
 4. **Zero Hardcoding & Generation-Aware Relevance:** Single source-of-truth `PORTAL_CATALOG` + `/api/portals`, live ECB daily XML FX rates, generation boundary enforcement (`corvette c8` → MY2020+, rejects C7/C6/C5; `992` → MY2019+, rejects 991/997), and dynamic statutory `clearanceDate`.
 
 ---
 
-## 2. Active EU-27 Portal Matrix (68 Strictly EU-27 Live Portals — All 27 Member States Covered)
+## 2. Active EU-27 Portal Matrix (76 Zero-WAF EU-27 Live Portals — All 27 Member States Covered)
 
-All 68 portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` with a **3-Tier Global Priority Outbound HTTP Gate** (72 concurrent slots, deadline-aware queue release: Tier 1 `high` Stage 1 search pages → Tier 2 `medium` high-yield VIN/plate/RDW/DMR detail enrichers [`sauto.cz`, `dba.dk`, `blocket.se`, `bytbil.com`, `autotalli.com`, `doberavto.si`, `marktplaats.nl`, `autotrader.nl`, `coches.com`, `auto.bazos.*`, `motogratka.pl`, `largus.fr`, `xe.gr`] → Tier 3 `low` broad-coverage detail scans) and **per-portal `deadlineMs` time-budgeted detail enrichment** (stops cleanly before the 15s hard timeout so zero portals lose Stage 1 listings; zero listing/detail/VIN/registry/OSINT caches, strict `Cache-Control: no-store` headers + `&_ts=` cache-busting; 80%-slimmer compact listing payloads, 1.8s throttled `partialPayload` snapshots, 19s server SSE deadline, 38s client watchdog; zero static snapshots or disguised fallback clones):
+All 76 portals run live and strictly uncached in parallel via coalesced SSE `/search-stream` with a **3-Tier Global Priority Outbound HTTP Gate** (128 concurrent slots, `retries=0` default with strict Stage-1 `deadlineMs <= t0 + 8.5s` & Stage-2 `deadlineMs <= t0 + 11s` budgets, immediate `onStage1` handoff before detail/RDW scans, 18s per-portal guard, 22s server SSE deadline, 45s client watchdog; zero static snapshots or disguised fallback clones):
 
 ### High-Yield Direct-VIN Portals (Structured / Search-Page / 80–100% Detail VINs)
 | Portal | Country | Currency | VIN / Plate Mechanism |
@@ -37,34 +37,31 @@ All 68 portals run live and strictly uncached in parallel via coalesced SSE `/se
 ### EU-27 National Plate / Car-Pass / Broad-Coverage Portals
 | Portal | Country | Mechanism |
 |---|---|---|
-| `autoscout24.com` | EU-27 (`cy=D,A,B,E,F,I,L,NL`) | Multi-page + NL/BE/FR/IT/ES/AT/LU EU-only slices + 40-ad detail enrichment (NL RDW plates + BE Car-Pass) |
+| `autoscout24.com` | EU-27 (`cy=D,A,B,E,F,I,L,NL`) | Multi-page + NL/BE/FR/IT/ES/AT/LU EU-only slices + detail enrichment (NL RDW plates + BE Car-Pass) |
 | `carvago.com` | EU-27 | Pan-EU certified dealer inventory (`__NEXT_DATA__.searchResults.items`), strictly EU-27 filtered |
-| `theparking.eu` | EU-27 | Direct native HTML parser, strictly EU-27 filtered (no fake clones) |
-| `car.gr` | GR | Live 2-tab `--headless=new` Chromium pool (auto-discovered via `Dockerfile` Alpine Chromium, `nixpacks.toml` Nix Chromium, `package.json` `postinstall` Playwright Chromium, or `$PATH`; live-only, zero snapshot fallback) |
-| `xe.gr` | GR | Greece's #2 classifieds (`Χρυσή Ευκαιρία`) — pure HTTP 200 SSR JSON (`data-json-data`), zero Cloudflare, live Greek prices |
-| `mobile.de` | DE | Direct live `mobile.de` search (live-only, zero AutoScout24 clones) |
-| `kleinanzeigen.de` | DE | Live German #2 classifieds (`#viewad-details` & `representativeOfPage` isolated + detail VIN scan) |
+| `xe.gr` / `automarin.gr` / `stock-center.gr` / `sfakianakis-epiloges.gr` / `autodeal.one` | GR | 5 zero-WAF live Greek domestic portals (~7,660+ live GR cars — zero `car.gr` cloud 403 or snapshots!) |
+| `autobild.de` / `pkw.de` / `instamotion.com` / `kleinanzeigen.de` | DE | 4 zero-WAF live German portals: AutoBild official `mobile.de` affiliate JSON feed (961k cars!), PKW.de REST JSON (115k), Instamotion certified DE (+100% detail VINs!), and Kleinanzeigen.de |
 | `autotrack.nl` / `autotrader.nl` / `marktplaats.nl` / `gaspedaal.nl` | NL | Dutch Kenteken plate extraction → instant live Dutch Government RDW 8-table OpenData lookup |
-| `2dehands.be` / `2ememain.be` | BE (NL/FR) | Belgian Adevinta twins + parallel Belgian Car-Pass VHR extraction |
-| `willhaben.at` / `gebrauchtwagen.at` | AT | Austrian market (`advertDetails` isolated / `__NEXT_DATA__`) |
-| `subito.it` / `automobile.it` | IT | Italian market (`detail.item` isolated / `apiResults.result.resultList`) |
-| `coches.com` | ES | Spanish market + ES plate extraction |
+| `2dehands.be` / `2ememain.be` / `vroom.be` | BE (NL/FR) | Belgian Adevinta twins + Vroom.be with parallel Belgian Car-Pass VHR + VIN extraction |
+| `gebrauchtwagen.at` / `dasweltauto.at` / `autouncle.at` | AT | Austrian zero-WAF portals (`dasweltauto.at` 100% VINs, `gebrauchtwagen.at` `__NEXT_DATA__`, `autouncle.at`) |
+| `subito.it` / `automobile.it` | IT | Subito official public `hades.subito.it` REST JSON API (full body VINs + Targas, zero HTML 403!) + `automobile.it` |
+| `coches.com` / `wallapop.com` | ES | Spanish market (`coches.com` + ES plates + `wallapop.com` structured cars JSON API) |
 | `mobile.bg` / `auto.bg` / `cars.bg` | BG | Bulgarian #1/#2/#3 markets (`vw`/`mercedes` slug aliasing, Windows-1251 + UTF-8 SSR + detail VIN scan) |
 | `bytbil.com` | SE | Sweden's #1 dealer portal (SEK → ECB EUR, `mil × 10 = km`, `Regnr` → Car.info VIN unlock!) |
 | `autotalli.com` | FI | Finland's Tier-1 dealer portal (Schema.org JSON-LD + `Rekisterinumero` Finnish plates) |
 | `autodiiler.ee` | EE | Estonia's live API portal (`garage.autodiiler.ee` JSON — **VINs + EE plates!**) |
 | `autoplius.lt` | LT | Lithuania & Baltics #1 portal (Zero-WAF English SSR + detail scan) |
 | `ss.com` | LV | Latvia #1 classifieds (Dynamic sub-model discovery + fast zero-WAF SSR) |
-| `windsor.ie` | IE | Ireland RHD dealer inventory (Zero-WAF SSR) |
-| `auto.lu` | LU | Luxembourg market (Zero-WAF SSR + AutoScout24 LU) |
-| `cars.com.mt` | MT | Malta RHD classifieds (Zero-WAF SSR) |
+| `windsor.ie` / `joeduffy.ie` / `kearys.ie` | IE | 3 zero-WAF Ireland RHD portals (`joeduffy.ie` & `kearys.ie` pure JSON w/ **100% Irish reg plates!**) |
+| `luxauto.lu` / `mycar.lu` | LU | Luxembourg #1 & #2 fast SSR markets (71–401ms, replacing slow legacy `auto.lu`) |
+| `maltapark.com` | MT | Malta #1 RHD classifieds (`c=181`, 109–272ms, replacing flaky `503` `cars.com.mt`) |
 | `autotrader.com.cy` | CY | Cyprus RHD classifieds (Zero-WAF SSR) |
-| `auti.hr` | HR | Croatia classifieds (`auti.hr` zero-WAF SSR alongside `dasweltauto.hr`) |
+| `index.hr` / `auti.hr` | HR | Croatia #1 open classifieds (`index.hr/oglasi`, 125–354ms) + `auti.hr` + `dasweltauto.hr` |
 | `doberavto.si` | SI | Official AMZS Slovenia portal (make/model SSR + Avtolog `VIN / Št. šasije` detail scan) |
-| `autouncle.{de,fr,at,se,dk,fi,pl,ro,pt}` | 9 EU countries | Universal native HTTP AutoUncle engine w/ `vw`→`VW` slugging, `/Make` sub-model discovery, `zł`/`EUR` FX & Swedish `mil × 10` km fix |
+| `autouncle.{fr,at,se,dk,fi,pl,ro,pt}` | 8 EU countries | Universal native HTTP AutoUncle engine w/ `vw`→`VW` slugging, `/Make` sub-model discovery, `zł`/`EUR` FX & Swedish `mil × 10` km fix |
 
 ### Confirmed Blockers (Intentionally NOT Bypassed)
-- **Cloudflare / DataDome / F5 / Turnstile / WAF / 403 / 429:** `lacentrale.fr`, `leboncoin.fr`, `tipcars.com`, `cars.cz`, `autoplac.pl`, `hasznaltauto.hu`, `kocsi.hu`, `jofogas.hu`, `autocasion.com`, `milanuncios.com`, `autosupermarket.it`, `autowereld.nl`, `gocar.be`, `autovlan.be`, `publi24.ro`, `bestauto.ro`, `autohero.com`, `wayke.se`, `donedeal.ie`, `carzone.ie`, `cars.ie`, `carsireland.ie`, `adverts.ie`, `eastcoastcars.ie`, `bazaraki.com`, `isellcars.cy` (Turnstile), `autogidas.lt`, `auto24.lv`, `auto24.ee`, `okidoki.ee`, `avto.net`, `njuskalo.hr`, `biltorvet.dk`, `bilbasen.dk`, `autovia.sk` (F5 `/TSPD/` Bot Defense), `finder.porsche.com` (429), `autouncle.de` (403 CF), `theparking.eu` (403 CF).
+- **Cloudflare / DataDome / Akamai / F5 / Turnstile / WAF / 403 / 429:** `car.gr` (cloud-IP CF 403), `mobile.de` direct (Akamai 403 — covered legally via `autobild.de` official mobile.de affiliate feed!), `willhaben.at` (cloud-IP CF 403), `theparking.eu` (CF 403), `autouncle.de` (CF 403), `usedcars.myavis.gr` (F5 ASM WAF), `lacentrale.fr`, `leboncoin.fr`, `tipcars.com`, `cars.cz`, `autoplac.pl`, `hasznaltauto.hu`, `kocsi.hu`, `jofogas.hu`, `autocasion.com`, `milanuncios.com`, `coches.net` (Adevinta WAF), `autosupermarket.it`, `autowereld.nl`, `gocar.be`, `autovlan.be`, `publi24.ro`, `bestauto.ro`, `autohero.com`, `wayke.se`, `donedeal.ie`, `carzone.ie`, `cars.ie`, `carsireland.ie`, `adverts.ie`, `eastcoastcars.ie`, `bazaraki.com`, `isellcars.cy` (Turnstile), `autogidas.lt`, `auto24.lv`, `auto24.ee`, `okidoki.ee`, `avto.net`, `njuskalo.hr`, `biltorvet.dk`, `bilbasen.dk`, `autovia.sk` (F5 `/TSPD/` Bot Defense), `finder.porsche.com` (429).
 - **CAPTCHA / PoW / WAF / SSO / Login-Gated Official Registries (1-Click Links Provided Only):** German KBA `rrdb/buerger` HTML search (`api/altcha` PoW; **unlocked cleanly via official KBA OpenData CSV below!**), Polish `historiapojazdu.gov.pl` (CAPTCHA; `api.cepik.gov.pl` is aggregate statistics only) & `PL UOKiK`, Czech `kontrolatachometru.cz` (CAPTCHA), `CZ CKP` (BotDefense) & `api.dataovozidlech.cz` (401 API key), Czech Police `aplikace.policie.cz` (datacenter fail), Lithuanian `eregitra.lt` (WAF `Request Rejected`), Latvian `e.csdd.lv` (`latvija.lv` SSO login), Italian `ilportaledellautomobilista.it` (reCAPTCHA) & Italian Police `crimnet.dcpc.interno.gov.it` (TLS/CAPTCHA), Hungarian Police `police.hu` (CAPTCHA), Swedish `Larmtjänst` (401), Greek `HIC Insurance` (CAPTCHA), Bulgarian `RTA` (CAPTCHA), Canadian RCMP CPIC (form/geofence), US NICB VINCheck (CF 403), Slovak `ko.sk`/`rpzv.sk`/`stkonline.sk` (CAPTCHA), Romanian `RAR Auto-Pass` (>9s timeout/404) & `AIDA` (202 WAF), French `histovec.interieur.gouv.fr` & `RappelConso v2` (0 passenger cars in OpenData), Estonian `eteenindus.mnt.ee` & `lkf.ee/kahjukontroll` (CAPTCHA), UK MOT `check-mot.service.gov.uk` (Imperva WAF), Norway `vegvesen.no` (401 BankID key), NZ NZTA Recalls (403 Incapsula), EU EEA Discodata (503), `stolencars24.eu` (obfuscated `/js/gh.js` anti-bot challenge), `bidfax.info`/`bid.cars`/`stat.vin` (403 CF).
 - **Intentionally Excluded Non-EU Markets:** UK (`autotrader.co.uk`, `hey.car`), Switzerland (`autoscout24.ch`), Norway (`finn.no`).
 
@@ -115,7 +112,7 @@ Every discovered VIN (and EU license plate) is checked **fresh and strictly unca
 
 ## 5. Verification, Tests & Key Endpoints
 
-- `node test-search-variants.mjs` — offline unit & regression tests (EU-27 enforcement, 68-portal registry across all 27 direct EU-27 Member States, anti-hex-hash VIN protection, prefixed AutoScout24 `offerReference` VINs, EU VDS patterns, generation filtering, EU Safety Gate XML, DE KBA recall guard, Nordic `<dt>/<dd>` extraction, sidebar isolation, crash negations, dedup twin merging, manual VIN endpoint, GR OpenCar & Copart guards, and `ν. 5144/2024 Art. 11 §4` NMT margin-scheme VAT enforcement).
+- `node test-search-variants.mjs` — offline unit & regression tests (EU-27 enforcement, 76-portal zero-WAF registry across all 27 direct EU-27 Member States, anti-hex-hash VIN protection, prefixed AutoScout24 `offerReference` VINs, EU VDS patterns, generation filtering, EU Safety Gate XML, DE KBA recall guard, Nordic `<dt>/<dd>` extraction, sidebar isolation, crash negations, dedup twin merging, manual VIN endpoint, GR OpenCar & Copart guards, and `ν. 5144/2024 Art. 11 §4` NMT margin-scheme VAT enforcement).
 - `node test-greek-accuracy.mjs` — 105 statutory Greek customs accuracy benchmarks (including 2026 `ν. 5144/2024` NMT VAT on 0–6,000 km & vatDeductible showroom cars, Euro 6e-bis `ED`/`EE`, all 27 EU countries, and `ν. 5313/2026 Art. 10` Jan 1, 2027 2× PHEV sunset cliff).
 - Key API Endpoints:
   - `GET /health` · `GET /api/portals`

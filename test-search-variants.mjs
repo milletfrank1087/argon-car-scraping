@@ -781,26 +781,44 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 live portals covering all 27 Member States (68 total, zero UK/CH/NO)', () => {
-  assert.equal(PORTAL_CATALOG.length, 68);
+test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all 27 Member States (76 total, zero UK/CH/NO)', () => {
+  assert.equal(PORTAL_CATALOG.length, 76);
   const coveredCountries = new Set(PORTAL_CATALOG.map((p) => p.country).filter((c) => c !== 'EU'));
   for (const cc of EU27_COUNTRY_CODES) {
     assert.ok(coveredCountries.has(cc), `EU-27 Member State missing direct portal coverage: ${cc}`);
   }
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'xe.gr' && p.country === 'GR'), 'Missing live Greek xe.gr portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'kleinanzeigen.de' && p.country === 'DE'), 'Missing live kleinanzeigen.de portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autotalli.com' && p.country === 'FI'), 'Missing live Finnish autotalli.com portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autoplius.lt' && p.country === 'LT'), 'Missing live Lithuanian autoplius.lt portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'ss.com' && p.country === 'LV'), 'Missing live Latvian ss.com portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'doberavto.si' && p.country === 'SI'), 'Missing live Slovenian doberavto.si portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'bytbil.com' && p.country === 'SE'), 'Missing live Swedish bytbil.com portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autodiiler.ee' && p.country === 'EE'), 'Missing live Estonian autodiiler.ee portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'windsor.ie' && p.country === 'IE'), 'Missing live Irish windsor.ie portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'auto.lu' && p.country === 'LU'), 'Missing live Luxembourgish auto.lu portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'cars.com.mt' && p.country === 'MT'), 'Missing live Maltese cars.com.mt portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'autotrader.com.cy' && p.country === 'CY'), 'Missing live Cypriot autotrader.com.cy portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'cars.bg' && p.country === 'BG'), 'Missing live Bulgarian cars.bg portal');
-  assert.ok(PORTAL_CATALOG.some((p) => p.id === 'auti.hr' && p.country === 'HR'), 'Missing live Croatian auti.hr portal');
+  for (const [id, country] of [
+    ['xe.gr', 'GR'],
+    ['automarin.gr', 'GR'],
+    ['stock-center.gr', 'GR'],
+    ['sfakianakis-epiloges.gr', 'GR'],
+    ['autodeal.one', 'GR'],
+    ['autobild.de', 'DE'],
+    ['pkw.de', 'DE'],
+    ['instamotion.com', 'DE'],
+    ['kleinanzeigen.de', 'DE'],
+    ['autotalli.com', 'FI'],
+    ['autoplius.lt', 'LT'],
+    ['ss.com', 'LV'],
+    ['doberavto.si', 'SI'],
+    ['bytbil.com', 'SE'],
+    ['autodiiler.ee', 'EE'],
+    ['windsor.ie', 'IE'],
+    ['joeduffy.ie', 'IE'],
+    ['kearys.ie', 'IE'],
+    ['luxauto.lu', 'LU'],
+    ['mycar.lu', 'LU'],
+    ['maltapark.com', 'MT'],
+    ['autotrader.com.cy', 'CY'],
+    ['cars.bg', 'BG'],
+    ['index.hr', 'HR'],
+    ['auti.hr', 'HR'],
+    ['wallapop.com', 'ES'],
+    ['vroom.be', 'BE'],
+    ['subito.it', 'IT'],
+  ]) {
+    assert.ok(PORTAL_CATALOG.some((p) => p.id === id && p.country === country), `Missing live ${country} portal: ${id}`);
+  }
   for (const p of PORTAL_CATALOG) {
     assert.ok(p.country === 'EU' || EU27_COUNTRY_CODES.has(p.country), `Non-EU portal country: ${p.id} (${p.country})`);
     assert.ok(!/\.(?:co\.uk|uk|ch|no)$/i.test(p.id), `Non-EU portal domain: ${p.id}`);
