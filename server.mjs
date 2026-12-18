@@ -1539,7 +1539,7 @@ globalThis.fetch = (url, init = {}) => {
 };
 
 let idleBrowserTimer = null;
-const CLOUD_IDLE_SLEEP_MS = 5 * 60 * 1000;
+const CLOUD_IDLE_SLEEP_MS = 30 * 60 * 1000;
 
 function touchBrowserIdleTimer() {
   const isCloudLinux = process.platform === 'linux' && !process.env.DISPLAY;
@@ -2026,7 +2026,10 @@ export async function searchCarGr(
   { sort = '', perPage = 24, minYear = '', maxPrice = '', maxKm = '' } = {}
 ) {
   const t0 = Date.now();
-
+  // If Chromium is cold/sleeping, yield 1.8s so all 54 pure-HTTP Stage 1 TLS handshakes finish first without CPU contention!
+  if (!context && !warmPages.cargr) {
+    await new Promise((r) => setTimeout(r, 1800));
+  }
   await ensureWarmSessions();
   const parsed = parseMakeModelQuery(query);
   const queryCandidates = [
@@ -2542,6 +2545,9 @@ export async function searchMobileDe(
   { minYear = '', maxPrice = '', maxKm = '' } = {}
 ) {
   const t0 = Date.now();
+  if (!context && !warmPages.mobilede) {
+    await new Promise((r) => setTimeout(r, 1800));
+  }
   await ensureWarmSessions();
   const { msParam } = await resolveMobileDeMakeModel(query);
 
@@ -3779,7 +3785,8 @@ async function searchAdevintaBenelux({
 
   if (countryCode === 'NL') {
     // Marktplaats.nl detail pages unlock 55-70% Dutch Kenteken plates -> 8-table official RDW OpenData!
-    await enrichPortalListingsWithDetails(warmPages[pageKey], listings, 20, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11200, priority: 'medium' });
+    // Polite concurrency=4 avoids per-IP burst 429 rate-limits on 25+ listing queries while finishing in ~4-6s.
+    await enrichPortalListingsWithDetails(warmPages[pageKey], listings, 20, { concurrency: 4, timeoutMs: 3600, deadlineMs: t0 + 11400, priority: 'medium' });
   } else {
     // 2dehands.be / 2ememain.be already expose carPassUrl in Stage 1! Verify those Car-Pass VHRs directly
     // and only fetch heavy detail HTML for ads without a Car-Pass URL (saves 20+ HTTP slots!).
@@ -5692,7 +5699,9 @@ async function searchSchibstedEuNordicPortal({ marketplace, host, countryCode, c
     const preRanked = scoreAndRankListings(listings, query);
     onStage1({ marketplace, stage: 1, enrichingDetails: true, tookMs: Date.now() - t0, count: listings.length, top3: preRanked.slice(0, 3), listings: preRanked });
   }
-  await enrichPortalListingsWithDetails(null, listings, 26, { concurrency: 8, timeoutMs: 3600, deadlineMs: t0 + 11400, priority: 'medium' });
+  // Polite concurrency=4 on blocket.se prevents burst 429s; dba.dk handles concurrency=6 cleanly (80%+ VIN+plate yield!)
+  const nordicConc = countryCode === 'SE' ? 4 : 6;
+  await enrichPortalListingsWithDetails(null, listings, 26, { concurrency: nordicConc, timeoutMs: 3600, deadlineMs: t0 + 11400, priority: 'medium' });
   const ranked = scoreAndRankListings(listings, query);
   return { marketplace, tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
@@ -6683,7 +6692,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v6.5-eu27-${PORTAL_CATALOG.length}-portals-max-vin-sweep`,
+            build: `v6.6-eu27-${PORTAL_CATALOG.length}-portals-zero-cold-timeout`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
@@ -7219,6 +7228,7 @@ if (isMainModule && cliQuery) {
           licensePlate: params.plate || undefined,
           rdwCatalogPriceEur: params.rdwCatalogPriceEur ? Number(params.rdwCatalogPriceEur) : undefined,
           brutoBpmEur: params.brutoBpmEur ? Number(params.brutoBpmEur) : undefined,
+          listPriceEur: params.itemListPriceEur ? Number(params.itemListPriceEur) : undefined,
           decodedVin,
           category: params.category || undefined,
           priceEur: Number(params.priceEur || params.price || 45000),
@@ -7228,8 +7238,12 @@ if (isMainModule && cliQuery) {
           registrationFullDate: params.registrationFullDate || undefined,
           crashed: params.crashed === '1' || params.crashed === 'true',
           damaged: params.crashed === '1' || params.crashed === 'true',
-          mileageKm: Number(params.mileageKm || params.km || 60000),
-          co2: params.co2 ? Number(params.co2) : decodedVin?.co2Gkm || undefined,
+          marginScheme: params.marginScheme === '1' || params.marginScheme === 'true',
+          vatDeductible: params.vatDeductible === '1' || params.vatDeductible === 'true',
+          euroClass: params.euroClass || undefined,
+          bodyType: params.bodyType || undefined,
+          mileageKm: params.mileageKm !== undefined && params.mileageKm !== '' ? Number(params.mileageKm) : (params.km !== undefined && params.km !== '' ? Number(params.km) : null),
+          co2: params.co2 !== undefined && params.co2 !== '' ? Number(params.co2) : decodedVin?.co2Gkm || undefined,
           cc: parseDisplacementCc(params.cc) || decodedVin?.displacementCc || undefined,
           gvwKg: params.gvwKg ? Number(params.gvwKg) : undefined,
           seats: params.seats ? Number(params.seats) : undefined,
@@ -7248,7 +7262,7 @@ if (isMainModule && cliQuery) {
           country: params.country || undefined,
           year: params.year ? Number(params.year) : undefined,
           registration: params.registration || undefined,
-          mileageKm: params.mileageKm ? Number(params.mileageKm) : undefined,
+          mileageKm: params.mileageKm !== undefined && params.mileageKm !== '' ? Number(params.mileageKm) : undefined,
           co2: params.co2 !== undefined && params.co2 !== '' ? Number(params.co2) : undefined,
           cc: params.cc !== undefined && params.cc !== '' ? Number(params.cc) : undefined,
           gvwKg: params.gvwKg !== undefined && params.gvwKg !== '' ? Number(params.gvwKg) : undefined,
@@ -7272,7 +7286,7 @@ if (isMainModule && cliQuery) {
           vin: params.vin || undefined,
           forceImport: true,
         };
-        const calc = calculateGreekImport(mockItem, resolvedTitle, overrides);
+        const calc = calculateGreekImport(mockItem, params.q || resolvedTitle, overrides);
         res.writeHead(200);
         res.end(
           JSON.stringify(
@@ -7586,7 +7600,12 @@ if (isMainModule && cliQuery) {
         console.error('[WarmSessions] Initial warm-up error:', err.message);
       });
     } else {
-      console.log('[WarmSessions] Cloud Linux detected — headless Chromium pool will initialize on demand.');
+      console.log('[WarmSessions] Cloud Linux detected — pre-warming headless Chromium cleanly in background after 1.5s.');
+      setTimeout(() => {
+        ensureWarmSessions().catch((err) => {
+          console.error('[WarmSessions] Background warm-up error:', err.message);
+        });
+      }, 1500);
     }
   });
 }

@@ -5553,7 +5553,7 @@ export async function buildFreeVinHistoryDossier({
   const effectiveVin = cleanedVin || dkDmr?.vin || '';
   const inferredTitle = inferMakeModelFromTitle(fallbackTitle || seReg?.vehicleTitle || '');
 
-  if (!decoded?.ok && !rdw && !dkDmr && !seReg) {
+  if (!decoded?.ok && !rdw && !dkDmr && !seReg && !(inferredTitle.make && inferredTitle.model) && !(fallbackMake && fallbackModel)) {
     return {
       ok: false,
       error:

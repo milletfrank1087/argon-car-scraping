@@ -5432,11 +5432,16 @@
         plate: document.getElementById('calcPlateInput') ? document.getElementById('calcPlateInput').value.trim() : '',
         category: document.getElementById('calcCategory').value,
         title: document.getElementById('calcTitle').value,
+        q: activeIt._calcQuery || '',
         priceEur: document.getElementById('calcPrice').value,
         country: document.getElementById('calcCountry').value,
         registration: document.getElementById('calcReg').value,
         registrationFullDate: activeIt.registrationFullDate || '',
         crashed: activeIt.crashed || activeIt.damaged ? '1' : '',
+        marginScheme: activeIt.marginScheme ? '1' : '',
+        vatDeductible: activeIt.vatDeductible ? '1' : '',
+        euroClass: activeIt.euroClass || '',
+        bodyType: activeIt.bodyType || '',
         year: (document.getElementById('calcReg').value.match(/\b(19\d\d|20\d\d)\b/) || [2018])[0],
         mileageKm: document.getElementById('calcKm').value,
         cc: document.getElementById('calcCc').value,
@@ -5447,6 +5452,7 @@
         gvwKg: document.getElementById('calcGvw').value,
         vatRegime: document.getElementById('calcVatRegime').value,
         listPriceEur: document.getElementById('calcListPrice').value,
+        itemListPriceEur: activeIt.listPriceEur ? String(activeIt.listPriceEur) : '',
         rdwCatalogPriceEur: activeIt.rdwCatalogPriceEur ? String(activeIt.rdwCatalogPriceEur) : '',
         brutoBpmEur: activeIt.brutoBpmEur ? String(activeIt.brutoBpmEur) : '',
         greekRetailEur: document.getElementById('calcGreekRetail') ? document.getElementById('calcGreekRetail').value : '',
@@ -5897,7 +5903,7 @@
       document.getElementById('calcPrice').value = item.priceEur || 25000;
       document.getElementById('calcCountry').value = (gi.originCountry && gi.originCountry !== 'GR' && gi.originCountry !== 'EU') ? gi.originCountry : 'DE';
       document.getElementById('calcReg').value = item.registration || String(item.year || 2019);
-      document.getElementById('calcKm').value = item.mileageKm || 50000;
+      document.getElementById('calcKm').value = item.mileageKm != null ? item.mileageKm : '';
       document.getElementById('calcCc').value = gi.cc || item.cc || 1998;
       document.getElementById('calcCo2').value = gi.co2 ?? 135;
       document.getElementById('calcFuel').value = gi.fuel || 'petrol';
@@ -5907,7 +5913,8 @@
       const isB2bBuyer = document.getElementById('buyerTaxModeSelect')?.value === 'b2b_netto';
       document.getElementById('calcVatRegime').value =
         isB2bBuyer && item.vatDeductible ? 'eu_net_b2b' : item.marginScheme ? 'margin_scheme' : 'auto';
-      document.getElementById('calcListPrice').value = item.decodedVin?.listPriceEur || '';
+      // Keep manual ΛΤΠΦ override blank on open so Tab 3 uses the exact same ΛΤΠΦ waterfall as the card (RDW / OEM / Model Profile / VIN)
+      document.getElementById('calcListPrice').value = '';
       const grRetEl2 = document.getElementById('calcGreekRetail');
       if (grRetEl2) grRetEl2.value = '';
       document.getElementById('calcExtrasManual').value = '';
@@ -5932,7 +5939,8 @@
         cb.checked = detectedIds.has(cb.value);
       }
 
-      window._activeDossierListingItem = item;
+      const activeSearchQ = document.getElementById('searchInput')?.value?.trim() || '';
+      window._activeDossierListingItem = { ...item, _calcQuery: item.bodyStyleMatch === 'unconfirmed' ? '' : activeSearchQ };
       window._activeDossierVerdictHtml = null;
       const vinBadge = document.getElementById('dossierVinHeaderBadge');
       if (vinBadge) {
