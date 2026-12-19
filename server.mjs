@@ -596,14 +596,27 @@ const COCHES_MERCEDES_CLASS_MAP = {
   cla: 'cla', cls: 'cls', gla: 'gla', glb: 'glb', glc: 'glc', gle: 'gle', gls: 'gls', sl: 'sl',
 };
 
+const QUERY_NOISE_WORDS = new Set([
+  'car', 'cars', 'auto', 'autos', 'voiture', 'voitures', 'wagen', 'pkw', 'kfz',
+  'vehicle', 'vehicles', 'used', 'gebraucht', 'occasion', 'occasions', 'secondhand',
+  'autokinita', 'autokinito',
+]);
+
 /**
  * Splits ANY free-text vehicle query ("bmw i8 roadster", "vw golf gti", "mercedes c200", "bmw 320d",
- * "porsche 911 gt3 rs", "toyota yaris hybrid", "bmw r 1250 gs", "range rover sport", "golf gti")
+ * "porsche 911 gt3 rs", "toyota yaris hybrid", "bmw r 1250 gs", "range rover sport", "golf gti", "smart cars")
  * into universal portal-routing & matching metadata while preserving all legacy fields.
  */
 export function parseMakeModelQuery(query) {
-  const rawClean = String(query || '').trim();
-  const rawTokens = rawClean.split(/\s+/).filter(Boolean);
+  const rawInput = String(query || '').trim();
+  const rawTokensAll = rawInput.split(/\s+/).filter(Boolean);
+  // Strip generic vehicle noise tokens ("smart cars" -> "smart", "used porsche" -> "porsche") when real tokens remain
+  const filteredTokens = rawTokensAll.filter((t) => {
+    const n = normalizeAscii(t);
+    return !QUERY_NOISE_WORDS.has(n) && n !== 'αυτοκινητα' && n !== 'αυτοκινητο';
+  });
+  const rawTokens = filteredTokens.length > 0 ? filteredTokens : rawTokensAll;
+  const rawClean = rawTokens.join(' ');
   const parts = rawTokens.map((t) => normalizeAscii(t));
 
   let makeSlug = parts[0] || 'bmw';
@@ -1090,23 +1103,25 @@ const DEFAULT_BROWSER_HEADERS = {
   'Sec-Fetch-User': '?1',
 };
 
-// Dual-Pool Outbound HTTP Gate:
-// - Stage 1 ('high') has its OWN dedicated 56-socket lane so Stage-1 search pages can NEVER be
-//   starved or delayed by Stage-2 detail enrichment.
-// - Stage 2 ('medium' / 'low') is strictly capped at 28 sockets (medium preempts low) so Contabo VPS
-//   never hits a 128-socket TCP/TLS/DNS storm.
+// 3-Tier Priority Outbound HTTP Gate:
+// - Stage 1 ('high' = Page 1, 'page2' = Pagination Pages 2-4) has 96 dedicated sockets so EVERY
+//   portal's Page-1 fetch starts immediately at t=0 with zero queueing; 'high' strictly preempts
+//   'page2' so deep pagination never starves any portal's initial search.
+// - Stage 2 ('medium' / 'low' detail VIN/plate enrichment) is strictly capped at 28 sockets so
+//   Contabo VPS never hits a TCP/TLS/DNS storm.
 // - Deadline-aware queue acquisition + Promise.race hard timeout + finally release make slot leaks
 //   or >deadlineMs hangs mathematically impossible.
-const STAGE1_MAX_CONCURRENCY = 56;
+const STAGE1_MAX_CONCURRENCY = 96;
 const STAGE2_MAX_CONCURRENCY = 28;
 let stage1Active = 0;
 let stage2Active = 0;
 const globalHttpHighQueue = [];
+const globalHttpPage2Queue = [];
 const globalHttpMediumQueue = [];
 const globalHttpLowQueue = [];
 
 function acquireGlobalHttpSlot(priority = 'high', deadlineMs = 0) {
-  const isStage1 = priority === 'high';
+  const isStage1 = priority === 'high' || priority === 'page2';
   if (isStage1) {
     if (stage1Active < STAGE1_MAX_CONCURRENCY) {
       stage1Active++;
@@ -1119,7 +1134,14 @@ function acquireGlobalHttpSlot(priority = 'high', deadlineMs = 0) {
   const rem = deadlineMs ? deadlineMs - Date.now() - 350 : 0;
   if (deadlineMs && rem <= 0) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const q = isStage1 ? globalHttpHighQueue : priority === 'medium' ? globalHttpMediumQueue : globalHttpLowQueue;
+    const q =
+      priority === 'high'
+        ? globalHttpHighQueue
+        : priority === 'page2'
+          ? globalHttpPage2Queue
+          : priority === 'medium'
+            ? globalHttpMediumQueue
+            : globalHttpLowQueue;
     let settled = false;
     const entry = {
       grant: () => {
@@ -1145,10 +1167,13 @@ function acquireGlobalHttpSlot(priority = 'high', deadlineMs = 0) {
 }
 
 function releaseGlobalHttpSlot(priority = 'high') {
-  const isStage1 = priority === 'high';
+  const isStage1 = priority === 'high' || priority === 'page2';
   if (isStage1) {
     while (globalHttpHighQueue.length > 0) {
       if (globalHttpHighQueue.shift().grant()) return;
+    }
+    while (globalHttpPage2Queue.length > 0) {
+      if (globalHttpPage2Queue.shift().grant()) return;
     }
     stage1Active = Math.max(0, stage1Active - 1);
   } else {
@@ -2562,7 +2587,7 @@ const carGrActionCache = new BoundedMap(400);
  */
 export async function searchCarGr(
   query,
-  { sort = '', perPage = 24, minYear = '', maxPrice = '', maxKm = '' } = {}
+  { sort = '', perPage = 50, maxPages = 4, minYear = '', maxPrice = '', maxKm = '' } = {}
 ) {
   const t0 = Date.now();
   const useResProxy = isResidentialProxyEnabled();
@@ -2647,21 +2672,26 @@ export async function searchCarGr(
       rawResult = { notFound: true };
     } else {
       const [, rawQuery] = primary.url.split('?');
-      const sp = new URLSearchParams(rawQuery);
-      sp.set('per-page', String(perPage));
-      sp.set('only-results', '1');
-      if (sort) sp.set('sort', sort);
-      if (minYear) sp.set('registration-from', `>=${minYear}`);
-      if (maxPrice) sp.set('price-to', `<=${maxPrice}`);
-      if (maxKm) sp.set('mileage-to', `<=${maxKm}`);
-      const r2 = await proxyFetchViaBrowser(`https://www.car.gr/api/clsfds/search/?${sp.toString()}`, {
+      const buildCarGrPageUrl = (pg) => {
+        const sp = new URLSearchParams(rawQuery);
+        sp.set('per-page', String(perPage));
+        sp.set('only-results', '1');
+        sp.set('pg', String(pg));
+        if (sort) sp.set('sort', sort);
+        if (minYear) sp.set('registration-from', `>=${minYear}`);
+        if (maxPrice) sp.set('price-to', `<=${maxPrice}`);
+        if (maxKm) sp.set('mileage-to', `<=${maxKm}`);
+        return `https://www.car.gr/api/clsfds/search/?${sp.toString()}`;
+      };
+      const carGrHeaders = {
+        Accept: 'application/json, text/plain, */*',
+        'request-domain': 'www.car.gr',
+        site: 'car',
+        timezone: 'Europe/Athens',
+      };
+      const r2 = await proxyFetchViaBrowser(buildCarGrPageUrl(1), {
         method: 'GET',
-        headers: {
-          Accept: 'application/json, text/plain, */*',
-          'request-domain': 'www.car.gr',
-          site: 'car',
-          timezone: 'Europe/Athens',
-        },
+        headers: carGrHeaders,
         referrer: `https://www.car.gr${primary.url}`,
         timeoutMs: 8500,
         parseJson: true,
@@ -2669,11 +2699,42 @@ export async function searchCarGr(
       if (!r2.ok) {
         rawResult = { errorStatus: r2.status || 502, step: 'clsfds/search' };
       } else {
+        const p1Rows = r2.json?.data?.results?.rows || [];
+        const pag = r2.json?.data?.results?.pagination || {};
+        const seenIds = new Set(p1Rows.map((x) => String(x?.id || '')));
+        const allRows = [...p1Rows];
+        // Adaptive pagination: ONLY fetch pg=2..maxPages when pg=1 returned a full page (~50 ads) and more pages exist!
+        // Rare cars (bmw i8 = 21, corvette c8 = 5) stop at pg=1 (zero extra proxy bytes!).
+        const hasMore = pag.is_last_page === false || (pag.is_last_page == null && p1Rows.length >= Math.min(perPage - 5, 45));
+        const extraPages = hasMore && maxPages > 1 ? Array.from({ length: maxPages - 1 }, (_, i) => i + 2) : [];
+        if (extraPages.length > 0 && Date.now() - t0 < 10500) {
+          const extraResults = await Promise.all(
+            extraPages.map((pg) =>
+              proxyFetchViaBrowser(buildCarGrPageUrl(pg), {
+                method: 'GET',
+                headers: carGrHeaders,
+                referrer: `https://www.car.gr${primary.url}`,
+                timeoutMs: 7500,
+                parseJson: true,
+              }).catch(() => ({ ok: false }))
+            )
+          );
+          for (const er of extraResults) {
+            if (!er?.ok) continue;
+            for (const row of er.json?.data?.results?.rows || []) {
+              const idKey = String(row?.id || '');
+              if (idKey && !seenIds.has(idKey)) {
+                seenIds.add(idKey);
+                allRows.push(row);
+              }
+            }
+          }
+        }
         rawResult = {
           ok: true,
           resolvedTitle: primary.title,
           resolvedAction: { url: primary.url, title: primary.title },
-          rows: r2.json?.data?.results?.rows || [],
+          rows: allRows,
         };
       }
     }
@@ -2910,12 +2971,12 @@ export async function searchAutoScout24(
   let totalResults = 0;
   let pageListings = [];
   let mode = 'native-eu27-next-data';
-  const stage1Deadline = t0 + 8000;
+  const stage1Deadline = t0 + 10200;
 
   for (const att of candidateAttempts) {
     if (Date.now() > stage1Deadline - 700) break;
     const htmlUrl = buildSearchUrl(att.modelPath, att.versionStr, 'D,A,B,E,F,I,L,NL');
-    const res = await fetchTextFast(htmlUrl, { timeoutMs: 6000, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(htmlUrl, { timeoutMs: 6500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (!res.ok) continue;
     const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
     if (!m) continue;
@@ -2933,17 +2994,18 @@ export async function searchAutoScout24(
     if (rows.length > 0) {
       totalResults = tot;
       pageListings = rows;
-      const sliceDeadline = Math.min(t0 + 9000, Date.now() + 4200);
+      const sliceDeadline = Math.min(t0 + 10800, Date.now() + 5000);
       const extraFetches = [];
       if (Date.now() < sliceDeadline - 800) {
         if (pageListings.length >= 20 && totalResults > pageListings.length) {
-          extraFetches.push(fetchTextFast(`${htmlUrl}&page=2`, { timeoutMs: 4200, retries: 0, priority: 'high', deadlineMs: sliceDeadline }));
-          if (totalResults > 40) extraFetches.push(fetchTextFast(`${htmlUrl}&page=3`, { timeoutMs: 4200, retries: 0, priority: 'high', deadlineMs: sliceDeadline }));
+          extraFetches.push(fetchTextFast(`${htmlUrl}&page=2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: sliceDeadline }));
+          if (totalResults > 40) extraFetches.push(fetchTextFast(`${htmlUrl}&page=3`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: sliceDeadline }));
+          if (totalResults > 60) extraFetches.push(fetchTextFast(`${htmlUrl}&page=4`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: sliceDeadline }));
         }
-        // Targeted EU-27 country slices (NL RDW plates, BE Car-Pass, FR, IT, ES, AT, LU)
+        // Targeted EU-27 country slices (DE, NL RDW plates, BE Car-Pass, FR, IT, ES, AT, LU)
         if (atype === 'C') {
-          for (const cyCode of ['NL', 'B', 'F', 'I', 'E', 'A', 'L']) {
-            extraFetches.push(fetchTextFast(buildSearchUrl(att.modelPath, att.versionStr, cyCode), { timeoutMs: 4200, retries: 0, priority: 'high', deadlineMs: sliceDeadline }));
+          for (const cyCode of ['D', 'NL', 'B', 'F', 'I', 'E', 'A', 'L']) {
+            extraFetches.push(fetchTextFast(buildSearchUrl(att.modelPath, att.versionStr, cyCode), { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: sliceDeadline }));
           }
         }
       }
@@ -3408,11 +3470,18 @@ async function searchAutoUnclePortal({
 
   let htmlChunks = [];
   let thinFallbackHtml = '';
-  const auDeadline = t0 + 9200;
-  for (const mod of [...new Set(modelCandidates.filter(Boolean))]) {
+  let winningBaseUrl = '';
+  const auDeadline = t0 + 10500;
+  const candidateUrls = [...new Set(modelCandidates.filter(Boolean))].map(
+    (mod) => `https://${host}/${pathPrefix}/${encodeURIComponent(makeCap)}/${encodeURIComponent(mod)}`
+  );
+  // Make-only searches (e.g. "smart", "porsche", "tesla") query /<pathPrefix>/<Make> directly!
+  if (candidateUrls.length === 0 && makeCap) {
+    candidateUrls.push(`https://${host}/${pathPrefix}/${encodeURIComponent(makeCap)}`);
+  }
+  for (const url of candidateUrls) {
     if (Date.now() > auDeadline - 900) break;
-    const url = `https://${host}/${pathPrefix}/${encodeURIComponent(makeCap)}/${encodeURIComponent(mod)}`;
-    const res = await fetchTextFast(url, { timeoutMs: 5200, retries: 0, priority: 'high', deadlineMs: auDeadline });
+    const res = await fetchTextFast(url, { timeoutMs: 6000, retries: 0, priority: 'high', deadlineMs: auDeadline });
     if (!res.ok) {
       // If Cloudflare/WAF returned 403 immediately, stop without extra wasted hops
       if (res.status === 403) break;
@@ -3421,6 +3490,11 @@ async function searchAutoUnclePortal({
     const dMatchCnt = (res.text.match(/<article\b[\s\S]*?\/[a-z]{2}(?:-[a-z]{2})?\/d\/\d+/gi) || []).length;
     if (dMatchCnt >= 3 || (!baseModelSlug && dMatchCnt > 0)) {
       htmlChunks.push(res.text);
+      winningBaseUrl = url;
+      if (dMatchCnt >= 20 && Date.now() < auDeadline - 1800) {
+        const p2Res = await fetchTextFast(`${url}?page=2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: auDeadline });
+        if (p2Res.ok && p2Res.text) htmlChunks.push(p2Res.text);
+      }
       break;
     }
     if (dMatchCnt > 0 && !thinFallbackHtml) thinFallbackHtml = res.text;
@@ -3636,36 +3710,36 @@ export async function searchSautoCz(
     const seoParam = encodeURIComponent(`${makeSlug}:${baseModelSlug}`);
     if (trimTokens.length > 0) {
       sautoUrls.push(
-        `https://www.sauto.cz/api/v1/items/search?limit=30&offset=0&category_id=${categoryId}&manufacturer_model_seo=${seoParam}&phrase=${encodeURIComponent(trimTokens.join(' '))}`
+        `https://www.sauto.cz/api/v1/items/search?limit=60&offset=0&category_id=${categoryId}&manufacturer_model_seo=${seoParam}&phrase=${encodeURIComponent(trimTokens.join(' '))}`
       );
     } else {
       sautoUrls.push(
-        `https://www.sauto.cz/api/v1/items/search?limit=30&offset=0&category_id=${categoryId}&manufacturer_model_seo=${seoParam}`
+        `https://www.sauto.cz/api/v1/items/search?limit=60&offset=0&category_id=${categoryId}&manufacturer_model_seo=${seoParam}`
       );
     }
   }
-  // Phrase fallback handles Mercedes C200, BMW 320d, multi-word models, motorcycles, vans cleanly!
+  // Phrase fallback handles make-only ("smart"), Mercedes C200, BMW 320d, multi-word models, motorcycles, vans cleanly!
   const phraseQ = mercedesBadge
     ? `mercedes ${mercedesBadge.cls}${mercedesBadge.num}`
     : bmwSeriesNum?.badge
       ? `bmw ${bmwSeriesNum.badge}`
       : searchQueryClean;
   sautoUrls.push(
-    `https://www.sauto.cz/api/v1/items/search?limit=30&offset=0&category_id=${categoryId}&phrase=${encodeURIComponent(phraseQ)}`
+    `https://www.sauto.cz/api/v1/items/search?limit=60&offset=0&category_id=${categoryId}&phrase=${encodeURIComponent(phraseQ)}`
   );
   if (categoryId !== 838) {
     sautoUrls.push(
-      `https://www.sauto.cz/api/v1/items/search?limit=30&offset=0&category_id=838&phrase=${encodeURIComponent(phraseQ)}`
+      `https://www.sauto.cz/api/v1/items/search?limit=60&offset=0&category_id=838&phrase=${encodeURIComponent(phraseQ)}`
     );
   }
 
   let rawRows = [];
   let totalOnSauto = 0;
   let winningUrl = null;
-  const stage1Deadline = t0 + 8200;
+  const stage1Deadline = t0 + 10200;
   for (const url of sautoUrls) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchJsonFast(url, { timeoutMs: 5200, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchJsonFast(url, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (!res.ok) continue;
     if (Array.isArray(res.json?.results) && res.json.results.length > 0) {
       rawRows = res.json.results;
@@ -3675,16 +3749,22 @@ export async function searchSautoCz(
     }
   }
 
-  // Paginate page 2 (offset=30) to double real Czech plaintext VIN yield!
-  if (winningUrl && rawRows.length >= 30 && totalOnSauto > 30 && Date.now() < stage1Deadline - 1200) {
-    const urlP2 = winningUrl.replace('offset=0', 'offset=30');
-    const res2 = await fetchJsonFast(urlP2, { timeoutMs: 4200, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
-    if (res2.ok && Array.isArray(res2.json?.results)) {
-      const seenIds = new Set(rawRows.map((r) => r.id));
-      for (const r of res2.json.results) {
-        if (r?.id && !seenIds.has(r.id)) {
-          seenIds.add(r.id);
-          rawRows.push(r);
+  // Paginate offset=60 & offset=120 in parallel (up to 180 Czech VIN-rich listings!)
+  if (winningUrl && rawRows.length >= 55 && totalOnSauto > 60 && Date.now() < stage1Deadline - 1400) {
+    const extraOffsets = totalOnSauto > 120 ? [60, 120] : [60];
+    const extraRes = await Promise.all(
+      extraOffsets.map((off) =>
+        fetchJsonFast(winningUrl.replace('offset=0', `offset=${off}`), { timeoutMs: 4500, retries: 0, priority: 'page2', deadlineMs: stage1Deadline })
+      )
+    );
+    const seenIds = new Set(rawRows.map((r) => r.id));
+    for (const res2 of extraRes) {
+      if (res2.ok && Array.isArray(res2.json?.results)) {
+        for (const r of res2.json.results) {
+          if (r?.id && !seenIds.has(r.id)) {
+            seenIds.add(r.id);
+            rawRows.push(r);
+          }
         }
       }
     }
@@ -3842,7 +3922,7 @@ export async function searchWillhabenAt(
         ? 'wohnwagen-wohnmobile/wohnwagenboerse'
         : 'auto/gebrauchtwagenboerse';
   const useResProxy = isResidentialProxyEnabled();
-  const url = `https://www.willhaben.at/iad/gebrauchtwagen/${pathPart}?keyword=${encodeURIComponent(rawWithoutBodyStyle)}&rows=30`;
+  const url = `https://www.willhaben.at/iad/gebrauchtwagen/${pathPart}?keyword=${encodeURIComponent(rawWithoutBodyStyle)}&rows=90`;
   const res = useResProxy
     ? await proxyFetchViaBrowser(url, {
         method: 'GET',
@@ -3966,26 +4046,43 @@ export async function searchSubitoIt(
         : vehicleType === 'van' || vehicleType === 'truck'
           ? 4
           : 2;
-  const url = `https://hades.subito.it/v1/search/items?c=${catId}&q=${encodeURIComponent(cleanQ)}&t=s&sort=datedesc&lim=50&start=0`;
-  const res = isResidentialProxyEnabled()
-    ? await proxyFetchViaBrowser(url, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        timeoutMs: 8000,
-        parseJson: true,
-      })
-    : await fetchJsonFast(url, {
-        timeoutMs: 6500,
-        retries: 0,
-        priority: 'high',
-        deadlineMs: t0 + 7500,
-        headers: { Accept: 'application/json', Origin: 'https://www.subito.it', Referer: 'https://www.subito.it/' },
-      });
+  const buildSubitoUrl = (start) =>
+    `https://hades.subito.it/v1/search/items?c=${catId}&q=${encodeURIComponent(cleanQ)}&t=s&sort=datedesc&lim=50&start=${start}`;
+  const fetchSubitoPage = (start) =>
+    isResidentialProxyEnabled()
+      ? proxyFetchViaBrowser(buildSubitoUrl(start), {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          timeoutMs: 8000,
+          parseJson: true,
+        })
+      : fetchJsonFast(buildSubitoUrl(start), {
+          timeoutMs: 6500,
+          retries: 0,
+          priority: start === 0 ? 'high' : 'page2',
+          deadlineMs: t0 + 9500,
+          headers: { Accept: 'application/json', Origin: 'https://www.subito.it', Referer: 'https://www.subito.it/' },
+        });
+  const res = await fetchSubitoPage(0);
   if (!res.ok || !Array.isArray(res.json?.ads)) {
     return { marketplace: 'subito.it', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
   }
+  const allSubitoAds = [...res.json.ads];
+  const subitoTotal = Number(res.json?.count_all || allSubitoAds.length);
+  if (allSubitoAds.length >= 45 && subitoTotal > 50 && Date.now() - t0 < 8500) {
+    const res2 = await fetchSubitoPage(50).catch(() => ({ ok: false }));
+    if (res2?.ok && Array.isArray(res2.json?.ads)) {
+      const seenUrns = new Set(allSubitoAds.map((a) => a?.urn));
+      for (const a of res2.json.ads) {
+        if (a?.urn && !seenUrns.has(a.urn)) {
+          seenUrns.add(a.urn);
+          allSubitoAds.push(a);
+        }
+      }
+    }
+  }
 
-  let listings = res.json.ads
+  let listings = allSubitoAds
     .map((item) => {
       const fMap = {};
       for (const feat of item.features || []) {
@@ -4103,9 +4200,9 @@ async function searchOlxMotorsPortal({
         ? vanCategoryPath || categoryPath
         : categoryPath;
 
-  const stage1Deadline = t0 + 8200;
-  const extractEdgesFromUrl = async (targetUrl) => {
-    const res = await fetchTextFast(targetUrl, { timeoutMs: 5200, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+  const stage1Deadline = t0 + 10500;
+  const extractEdgesFromUrl = async (targetUrl, priority = 'high') => {
+    const res = await fetchTextFast(targetUrl, { timeoutMs: 5800, retries: 0, priority, deadlineMs: stage1Deadline });
     if (!res.ok) return { errorStatus: res.status || 500, edges: [] };
     const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
     if (!m) return { edges: [], totalCount: 0 };
@@ -4150,6 +4247,8 @@ async function searchOlxMotorsPortal({
 
   const dedupUrls = [...new Set(urlCandidates)];
   let edges = [];
+  let winningUrl = null;
+  let totalCount = 0;
   let lastErrorStatus = null;
   const checkNeedle = mercedesBadge
     ? mercedesBadge.num
@@ -4157,7 +4256,7 @@ async function searchOlxMotorsPortal({
 
   for (const targetUrl of dedupUrls) {
     if (Date.now() > stage1Deadline - 700) break;
-    const r = await extractEdgesFromUrl(targetUrl);
+    const r = await extractEdgesFromUrl(targetUrl, 'high');
     if (r.errorStatus) {
       lastErrorStatus = r.errorStatus;
       continue;
@@ -4165,6 +4264,8 @@ async function searchOlxMotorsPortal({
     if (r.edges.length === 0) continue;
     if (!checkNeedle) {
       edges = r.edges;
+      winningUrl = targetUrl;
+      totalCount = r.totalCount || r.edges.length;
       break;
     }
     const needleLow = normalizeAscii(checkNeedle);
@@ -4174,7 +4275,28 @@ async function searchOlxMotorsPortal({
     });
     if (matchesModel) {
       edges = r.edges;
+      winningUrl = targetUrl;
+      totalCount = r.totalCount || r.edges.length;
       break;
+    }
+  }
+
+  // Adaptive pagination: fetch pages 2 & 3 in parallel via 'page2' lane when page 1 is full (up to ~96 OLX Motors ads!)
+  if (winningUrl && edges.length >= 28 && totalCount > edges.length && Date.now() < stage1Deadline - 1800) {
+    const pagesToFetch = totalCount > 64 ? [2, 3] : [2];
+    const sep = winningUrl.includes('?') ? '&' : '?';
+    const extraRes = await Promise.all(
+      pagesToFetch.map((pg) => extractEdgesFromUrl(`${winningUrl}${sep}page=${pg}`, 'page2').catch(() => ({ edges: [] })))
+    );
+    const seenIds = new Set(edges.map((e) => String(e?.node?.id || '')));
+    for (const er of extraRes) {
+      for (const e of er.edges || []) {
+        const id = String(e?.node?.id || '');
+        if (id && !seenIds.has(id)) {
+          seenIds.add(id);
+          edges.push(e);
+        }
+      }
     }
   }
 
@@ -4440,16 +4562,47 @@ async function searchAdevintaBenelux({
         ? 'motoren'
         : 'auto-s';
   const url = `${baseUrl}/l/${catSlug}/q/${slugQ}/`;
-  const res = await fetchTextFast(url, { timeoutMs: 6500, retries: 0, priority: 'high', deadlineMs: t0 + 7500 });
+  const stage1Deadline = t0 + 10200;
+  const parseAdevintaListings = (htmlStr) => {
+    const m = htmlStr.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) return { listings: [], total: 0 };
+    try {
+      const sr = JSON.parse(m[1])?.props?.pageProps?.searchRequestAndResponse || {};
+      return { listings: sr.listings || [], total: Number(sr.totalResultCount || 0) };
+    } catch {
+      return { listings: [], total: 0 };
+    }
+  };
+  const res = await fetchTextFast(url, { timeoutMs: 6500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
   if (!res.ok) {
     return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
   }
-  const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-  let nd = {};
-  try {
-    nd = m ? JSON.parse(m[1]) : {};
-  } catch {}
-  const list = nd?.props?.pageProps?.searchRequestAndResponse?.listings || [];
+  const p1 = parseAdevintaListings(res.text);
+  const list = [...p1.listings];
+  if (list.length >= 25 && (p1.total === 0 || p1.total > list.length) && Date.now() < stage1Deadline - 1800) {
+    const extraPages = p1.total > 60 || p1.total === 0 ? [2, 3] : [2];
+    const extraRes = await Promise.all(
+      extraPages.map((pg) =>
+        fetchTextFast(`${baseUrl}/l/${catSlug}/q/${slugQ}/p/${pg}/`, {
+          timeoutMs: 4800,
+          retries: 0,
+          priority: 'page2',
+          deadlineMs: stage1Deadline,
+        })
+      )
+    );
+    const seenIds = new Set(list.map((x) => String(x?.itemId || '')));
+    for (const er of extraRes) {
+      if (!er.ok || !er.text) continue;
+      for (const x of parseAdevintaListings(er.text).listings) {
+        const id = String(x?.itemId || '');
+        if (id && !seenIds.has(id)) {
+          seenIds.add(id);
+          list.push(x);
+        }
+      }
+    }
+  }
 
   let listings = list
     .map((x) => {
@@ -4943,36 +5096,62 @@ async function searchOlxClassifiedsPortal({
     }
     if (baseModelSlug) urls.push(`https://${host}/${carPath}/${makeSlug}/${baseModelSlug}/`);
     if (modelSlug && modelSlug !== baseModelSlug) urls.push(`https://${host}/${carPath}/${makeSlug}/q-${modelSlug}/`);
+    // Make-only fallback (e.g. "smart", "porsche")
+    if (!baseModelSlug && !modelSlug && makeSlug) urls.push(`https://${host}/${carPath}/${makeSlug}/`);
   } else {
     if (kwFull) urls.push(`https://${host}/${carPath}/q-${encodeURIComponent(kwFull)}/`);
     if (kwMakeModel && kwMakeModel !== kwFull) urls.push(`https://${host}/${carPath}/q-${encodeURIComponent(kwMakeModel)}/`);
   }
 
   let ads = [];
-  const stage1Deadline = t0 + 8500;
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
   const checkNeedle = mercedesBadge ? mercedesBadge.num : bmwSeriesNum?.base || (baseModelSlug || modelSlug || '').replace(/-/g, ' ');
+
+  const parseOlxStateAds = (txt) => {
+    const m = txt.match(/window\.__PRERENDERED_STATE__\s*=\s*"([\s\S]*?)";/);
+    if (!m) return [];
+    try {
+      const state = JSON.parse(JSON.parse(`"${m[1]}"`));
+      return state?.listing?.listing?.ads || [];
+    } catch {
+      return [];
+    }
+  };
 
   for (const url of [...new Set(urls)]) {
     if (Date.now() > stage1Deadline - 800) break;
-    const res = await fetchTextFast(url, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(url, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (res.status === 404 || !res.ok) continue;
-    const m = res.text.match(/window\.__PRERENDERED_STATE__\s*=\s*"([\s\S]*?)";/);
-    if (!m) continue;
-    try {
-      const state = JSON.parse(JSON.parse(`"${m[1]}"`));
-      const found = state?.listing?.listing?.ads || [];
-      if (found.length === 0) continue;
-      if (!checkNeedle) {
-        ads = found;
-        break;
+    const found = parseOlxStateAds(res.text);
+    if (found.length === 0) continue;
+    if (!checkNeedle) {
+      ads = found;
+      winningUrl = url;
+      break;
+    }
+    const needleLow = normalizeAscii(checkNeedle);
+    const relevant = found.some((a) => normalizeAscii(`${a.title || ''} ${a.description || ''}`).includes(needleLow));
+    if (relevant) {
+      ads = found;
+      winningUrl = url;
+      break;
+    }
+  }
+
+  if (winningUrl && ads.length >= 30 && Date.now() < stage1Deadline - 1800) {
+    const sep = winningUrl.includes('?') ? '&' : '?';
+    const r2 = await fetchTextFast(`${winningUrl}${sep}page=2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) {
+      const seenIds = new Set(ads.map((a) => String(a?.id || '')));
+      for (const a of parseOlxStateAds(r2.text)) {
+        const id = String(a?.id || '');
+        if (id && !seenIds.has(id)) {
+          seenIds.add(id);
+          ads.push(a);
+        }
       }
-      const needleLow = normalizeAscii(checkNeedle);
-      const relevant = found.some((a) => normalizeAscii(`${a.title || ''} ${a.description || ''}`).includes(needleLow));
-      if (relevant) {
-        ads = found;
-        break;
-      }
-    } catch {}
+    }
   }
 
   if (ads.length === 0) {
@@ -5347,21 +5526,41 @@ export async function searchAutoTrackNl(query, { minYear = '', maxPrice = '', ma
   const dutchMerc = mercedesBadge ? `${mercedesBadge.cls}-klasse` : null;
   const trimSlug = baseModelSlug && trimTokens?.[0] ? `${baseModelSlug}-${trimTokens[0]}` : null;
   const slugCandidates = [...new Set([dutchMerc, trimSlug, as24ModelSlug, baseModelSlug, modelSlug].filter(Boolean))];
+  const urlCandidates = slugCandidates.map((mod) => `https://www.autotrack.nl/aanbod/${makeSlug}/${mod}`);
+  if (urlCandidates.length === 0 && makeSlug) {
+    urlCandidates.push(`https://www.autotrack.nl/tweedehands/${encodeURIComponent(makeSlug)}`, `https://www.autotrack.nl/aanbod/${encodeURIComponent(makeSlug)}`);
+  }
+  const parseAtListings = (txt) => {
+    const m = txt.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) return [];
+    try { return JSON.parse(m[1])?.props?.pageProps?.listings || []; } catch { return []; }
+  };
   let rows = [];
-  const stage1Deadline = t0 + 8000;
-  for (const mod of slugCandidates) {
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
+  for (const u of urlCandidates) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(`https://www.autotrack.nl/aanbod/${makeSlug}/${mod}`, { timeoutMs: 5200, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(u, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (res.status === 404 || !res.ok) continue;
-    const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-    if (!m) continue;
-    try {
-      const found = JSON.parse(m[1])?.props?.pageProps?.listings || [];
-      if (found.length > 0) {
-        rows = found;
-        break;
+    const found = parseAtListings(res.text);
+    if (found.length > 0) {
+      rows = found;
+      winningUrl = u;
+      break;
+    }
+  }
+  if (winningUrl && rows.length >= 14 && Date.now() < stage1Deadline - 1800) {
+    const extraRes = await Promise.all(
+      [2, 3].map((pg) => fetchTextFast(`${winningUrl}?paginanummer=${pg}`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline }))
+    );
+    const seen = new Set(rows.map((x) => String(x?.id || '')));
+    for (const er of extraRes) {
+      if (!er.ok || !er.text) continue;
+      for (const x of parseAtListings(er.text)) {
+        const id = String(x?.id || '');
+        if (id && !seen.has(id)) { seen.add(id); rows.push(x); }
       }
-    } catch {}
+    }
   }
   if (rows.length === 0) {
     return { marketplace: 'autotrack.nl', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
@@ -5449,18 +5648,28 @@ export async function searchMotoGratkaPl(query, { minYear = '', maxPrice = '', m
   const urls = [];
   if (mgModel && trimPart) urls.push(`https://motogratka.pl/motoryzacja/osobowe/${makeSlug}/${mgModel}/q/${encodeURIComponent(trimPart)}`);
   if (mgModel) urls.push(`https://motogratka.pl/motoryzacja/osobowe/${makeSlug}/${mgModel}`);
+  if (!mgModel && makeSlug) urls.push(`https://motogratka.pl/motoryzacja/osobowe/${makeSlug}`);
 
   let html = '';
   let combinedHtml = '';
-  const stage1Deadline = t0 + 8000;
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
   for (const u of [...new Set(urls)]) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(u, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(u, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (res.status === 404 || !res.ok) continue;
     if (!html) html = res.text;
     combinedHtml += '\n' + res.text;
     const hitCount = (res.text.match(/"@type"\s*:\s*"Car"/gi) || []).length;
-    if (hitCount >= 10) break;
+    if (hitCount >= 10) {
+      winningUrl = u;
+      break;
+    }
+  }
+  if (winningUrl && Date.now() < stage1Deadline - 1800) {
+    const sep = winningUrl.includes('?') ? '&' : '?';
+    const r2 = await fetchTextFast(`${winningUrl}${sep}page=2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) combinedHtml += '\n' + r2.text;
   }
   if (!html) {
     return { marketplace: 'motogratka.pl', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
@@ -5813,17 +6022,34 @@ export async function searchLArgusFr(query, { minYear = '', maxPrice = '', maxKm
   }
   const frClassSlug = mercedesBadge ? `classe-${mercedesBadge.cls}` : bmwSeriesNum ? `serie-${bmwSeriesNum.series}` : null;
   const modSlugs = [...new Set([frClassSlug, baseModelSlug, modelSlug].filter(Boolean))];
+  const urlCandidates = modSlugs.map((mod) => `https://occasion.largus.fr/auto/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}/`);
+  if (urlCandidates.length === 0 && makeSlug) {
+    urlCandidates.push(`https://occasion.largus.fr/auto/${encodeURIComponent(makeSlug)}/`);
+  }
   let html = '';
-  const stage1Deadline = t0 + 8000;
-  for (const mod of modSlugs) {
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
+  for (const u of urlCandidates) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(`https://occasion.largus.fr/auto/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}/`, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(u, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (res.ok && res.text.includes('annonce-')) {
       html = res.text;
+      winningUrl = u;
       break;
     }
   }
   if (!html) return { marketplace: 'largus.fr', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+
+  // Adaptive pagination: L'Argus has 100% search-page VINs — fetch pages 2 & 3 when page 1 is full (~72 FR VIN ads!)
+  const p1AnnonceCount = (html.match(/\/auto\/annonce-[0-9a-f-]{12,}/gi) || []).length;
+  if (winningUrl && p1AnnonceCount >= 35 && Date.now() < stage1Deadline - 1800) {
+    const extraRes = await Promise.all(
+      [2, 3].map((pg) => fetchTextFast(`${winningUrl}?page=${pg}`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline }))
+    );
+    for (const er of extraRes) {
+      if (er.ok && er.text && er.text.includes('annonce-')) html += '\n' + er.text;
+    }
+  }
 
   // Build lookup maps from HTML card blocks keyed by annonce UUID
   const metaByUrl = new Map();
@@ -6042,21 +6268,41 @@ export async function searchCarvagoEu(query, { minYear = '', maxPrice = '', maxK
   }
   const classSlug = mercedesBadge ? `${mercedesBadge.cls}-class` : bmwSeriesNum ? `${bmwSeriesNum.series}-series` : null;
   const modSlugs = [...new Set([as24ModelSlug, baseModelSlug, modelSlug, classSlug].filter(Boolean))];
+  const urlCandidates = modSlugs.map((mod) => `https://carvago.com/cars/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}`);
+  if (urlCandidates.length === 0 && makeSlug) {
+    urlCandidates.push(`https://carvago.com/cars/${encodeURIComponent(makeSlug)}`);
+  }
+  const parseCarvagoItems = (txt) => {
+    const m = txt.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) return [];
+    try { return JSON.parse(m[1])?.props?.pageProps?.searchResults?.items || []; } catch { return []; }
+  };
   let items = [];
-  const stage1Deadline = t0 + 8000;
-  for (const mod of modSlugs) {
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
+  for (const u of urlCandidates) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(`https://carvago.com/cars/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}`, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(u, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (!res.ok) continue;
-    const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-    if (!m) continue;
-    try {
-      const found = JSON.parse(m[1])?.props?.pageProps?.searchResults?.items || [];
-      if (found.length > 0) {
-        items = found;
-        break;
+    const found = parseCarvagoItems(res.text);
+    if (found.length > 0) {
+      items = found;
+      winningUrl = u;
+      break;
+    }
+  }
+  if (winningUrl && items.length >= 18 && Date.now() < stage1Deadline - 1800) {
+    const extraRes = await Promise.all(
+      [2, 3].map((pg) => fetchTextFast(`${winningUrl}?page=${pg}`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline }))
+    );
+    const seen = new Set(items.map((x) => String(x?.id || '')));
+    for (const er of extraRes) {
+      if (!er.ok || !er.text) continue;
+      for (const x of parseCarvagoItems(er.text)) {
+        const id = String(x?.id || '');
+        if (id && !seen.has(id)) { seen.add(id); items.push(x); }
       }
-    } catch {}
+    }
   }
 
   let listings = items
@@ -6117,27 +6363,48 @@ export async function searchGaspedaalNl(query, { minYear = '', maxPrice = '', ma
   }
   const nlClassSlug = mercedesBadge ? `${mercedesBadge.cls}-klasse` : bmwSeriesNum ? `${bmwSeriesNum.series}-serie` : null;
   const modSlugs = [...new Set([nlClassSlug, baseModelSlug, modelSlug].filter(Boolean))];
-  let ldItems = [];
-  const stage1Deadline = t0 + 8000;
-  for (const mod of modSlugs) {
-    if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(`https://www.gaspedaal.nl/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}`, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
-    if (!res.ok) continue;
-    const matches = [...res.text.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)];
+  const urlCandidates = modSlugs.map((mod) => `https://www.gaspedaal.nl/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}`);
+  if (urlCandidates.length === 0 && makeSlug) {
+    urlCandidates.push(`https://www.gaspedaal.nl/${encodeURIComponent(makeSlug)}`);
+  }
+  const parseGpLd = (txt) => {
+    const matches = [...txt.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)];
     for (const m of matches) {
       try {
         const parsed = JSON.parse(m[1]);
         const nodes = Array.isArray(parsed) ? parsed : [parsed];
         for (const obj of nodes) {
           if (obj?.['@type'] === 'ItemList' && Array.isArray(obj.itemListElement) && obj.itemListElement.length > 0) {
-            ldItems = obj.itemListElement;
-            break;
+            return obj.itemListElement;
           }
         }
-        if (ldItems.length > 0) break;
       } catch {}
     }
-    if (ldItems.length > 0) break;
+    return [];
+  };
+  let ldItems = [];
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
+  for (const u of urlCandidates) {
+    if (Date.now() > stage1Deadline - 700) break;
+    const res = await fetchTextFast(u, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    if (!res.ok) continue;
+    const found = parseGpLd(res.text);
+    if (found.length > 0) {
+      ldItems = found;
+      winningUrl = u;
+      break;
+    }
+  }
+  if (winningUrl && ldItems.length >= 20 && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`${winningUrl}?page=2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) {
+      const seenUrls = new Set(ldItems.map((el) => (el.item || el)?.url).filter(Boolean));
+      for (const el of parseGpLd(r2.text)) {
+        const u = (el.item || el)?.url;
+        if (!u || !seenUrls.has(u)) { if (u) seenUrls.add(u); ldItems.push(el); }
+      }
+    }
   }
 
   let listings = ldItems
@@ -6200,21 +6467,38 @@ async function searchAutoScoutSisterPortal({ marketplace, host, pathRoot, countr
   }
   const mercSlug = mercedesBadge ? `${mercedesBadge.cls}-klasse` : null;
   const slugCandidates = [...new Set([mercSlug, as24ModelSlug, baseModelSlug, modelSlug].filter(Boolean))];
+  const urlCandidates = slugCandidates.map((mod) => `https://${host}/${pathRoot}/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}/`);
+  if (urlCandidates.length === 0 && makeSlug) {
+    urlCandidates.push(`https://${host}/${pathRoot}/${encodeURIComponent(makeSlug)}/`);
+  }
+  const parseSisterRows = (txt) => {
+    const m = txt.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) return [];
+    try { return JSON.parse(m[1])?.props?.pageProps?.listings || []; } catch { return []; }
+  };
   let rows = [];
-  const stage1Deadline = t0 + 8000;
-  for (const mod of slugCandidates) {
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
+  for (const u of urlCandidates) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(`https://${host}/${pathRoot}/${encodeURIComponent(makeSlug)}/${encodeURIComponent(mod)}/`, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(u, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (!res.ok) continue;
-    const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-    if (!m) continue;
-    try {
-      const found = JSON.parse(m[1])?.props?.pageProps?.listings || [];
-      if (found.length > 0) {
-        rows = found;
-        break;
+    const found = parseSisterRows(res.text);
+    if (found.length > 0) {
+      rows = found;
+      winningUrl = u;
+      break;
+    }
+  }
+  if (winningUrl && rows.length >= 14 && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`${winningUrl}?page=2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) {
+      const seen = new Set(rows.map((x) => String(x?.id || '')));
+      for (const x of parseSisterRows(r2.text)) {
+        const id = String(x?.id || '');
+        if (id && !seen.has(id)) { seen.add(id); rows.push(x); }
       }
-    } catch {}
+    }
   }
 
   let listings = rows
@@ -6303,21 +6587,35 @@ export async function searchAutomobileIt(query, { minYear = '', maxPrice = '', m
     return { marketplace: 'automobile.it', tookMs: 0, count: 0, top3: [], listings: [] };
   }
   const slugs = [...new Set([`${makeSlug}-${baseModelSlug}`, `${makeSlug}-${modelSlug}`].filter((s) => !s.endsWith('-')))];
+  if (slugs.length === 0 && makeSlug) slugs.push(makeSlug);
+  const parseAmRows = (txt) => {
+    const m = txt.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) return [];
+    try { return JSON.parse(m[1])?.props?.pageProps?.apiResults?.result?.resultList || []; } catch { return []; }
+  };
   let rows = [];
-  const stage1Deadline = t0 + 8000;
+  let winningSlug = null;
+  const stage1Deadline = t0 + 10200;
   for (const s of slugs) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(`https://www.automobile.it/${encodeURIComponent(s)}`, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(`https://www.automobile.it/${encodeURIComponent(s)}`, { timeoutMs: 5800, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
     if (!res.ok) continue;
-    const m = res.text.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-    if (!m) continue;
-    try {
-      const found = JSON.parse(m[1])?.props?.pageProps?.apiResults?.result?.resultList || [];
-      if (found.length > 0) {
-        rows = found;
-        break;
+    const found = parseAmRows(res.text);
+    if (found.length > 0) {
+      rows = found;
+      winningSlug = s;
+      break;
+    }
+  }
+  if (winningSlug && rows.length >= 18 && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`https://www.automobile.it/${encodeURIComponent(winningSlug)}?page=2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) {
+      const seen = new Set(rows.map((x) => String(x?.id || x?.url || '')));
+      for (const x of parseAmRows(r2.text)) {
+        const k = String(x?.id || x?.url || '');
+        if (k && !seen.has(k)) { seen.add(k); rows.push(x); }
       }
-    } catch {}
+    }
   }
 
   let listings = rows
@@ -6477,35 +6775,54 @@ export async function searchMobileBg(query, { minYear = '', maxPrice = '', maxKm
   const bgMakes = makeSlug === 'volkswagen' ? ['vw', 'volkswagen'] : makeSlug === 'mercedes-benz' ? ['mercedes', 'mercedes-benz'] : [makeSlug];
   const bgMercSlugs = mercedesBadge ? [`${mercedesBadge.cls}-klasa`, `${mercedesBadge.cls}-${mercedesBadge.num}`] : bmwSeriesNum ? [`${bmwSeriesNum.series}-seriya`] : [];
   const modSlugs = [...new Set([...bgMercSlugs, baseModelSlug, modelSlug].filter(Boolean))];
-  let html = '';
+  const bgUrls = [];
   for (const bgMake of bgMakes) {
-    for (const mod of modSlugs) {
-      if (Date.now() - t0 > 6500) break;
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 5500);
-        const r = await fetch(`https://www.mobile.bg/obiavi/avtomobili-dzhipove/${encodeURIComponent(bgMake)}/${encodeURIComponent(mod)}`, {
-          signal: ctrl.signal,
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
-        });
-        clearTimeout(timer);
-        if (r.ok) {
-          const buf = await r.arrayBuffer();
-          const decoded = new TextDecoder('windows-1251').decode(buf);
-          if (decoded.includes('obiava-')) {
-            html = decoded;
-            break;
-          }
-        }
-      } catch {}
+    if (modSlugs.length > 0) {
+      for (const mod of modSlugs) bgUrls.push(`https://www.mobile.bg/obiavi/avtomobili-dzhipove/${encodeURIComponent(bgMake)}/${encodeURIComponent(mod)}`);
+    } else {
+      bgUrls.push(`https://www.mobile.bg/obiavi/avtomobili-dzhipove/${encodeURIComponent(bgMake)}/namira-se-v-balgariya`);
     }
-    if (html) break;
+  }
+  const fetchBg1251 = async (url, priority = 'high') => {
+    const acquired = await acquireGlobalHttpSlot(priority, t0 + 9800);
+    if (!acquired) return '';
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5500);
+    try {
+      const r = await fetch(url, {
+        signal: ctrl.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36' },
+      });
+      if (!r.ok) return '';
+      const buf = await r.arrayBuffer();
+      return new TextDecoder('windows-1251').decode(buf);
+    } catch {
+      return '';
+    } finally {
+      clearTimeout(timer);
+      releaseGlobalHttpSlot(priority);
+    }
+  };
+  let html = '';
+  let winningUrl = null;
+  for (const u of bgUrls) {
+    if (Date.now() - t0 > 7500) break;
+    const decoded = await fetchBg1251(u, 'high');
+    if (decoded.includes('obiava-')) {
+      html = decoded;
+      winningUrl = u;
+      break;
+    }
   }
   if (!html) return { marketplace: 'mobile.bg', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+  if (winningUrl && Date.now() - t0 < 7800) {
+    const p2 = await fetchBg1251(`${winningUrl}/p-2`, 'page2');
+    if (p2.includes('obiava-')) html += '\n' + p2;
+  }
 
   const blocks = html.split(/<div[^>]+class="[^"]*\bitem\b[^"]*"[^>]*id="ida_?/i).slice(1);
   let listings = blocks
-    .slice(0, 30)
+    .slice(0, 70)
     .map((blk, idx) => {
       const hrefM = blk.match(/href="(\/\/www\.mobile\.bg\/obiava-\d+[^"]+)"/i);
       const titleM = blk.match(/class="title[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
@@ -6572,23 +6889,35 @@ export async function searchAutoBg(query, { minYear = '', maxPrice = '', maxKm =
   const bgMakes = makeSlug === 'volkswagen' ? ['vw', 'volkswagen'] : makeSlug === 'mercedes-benz' ? ['mercedes', 'mercedes-benz'] : [makeSlug];
   const bgAutoSlugs = mercedesBadge ? [`${mercedesBadge.cls}-${mercedesBadge.num}`, `${mercedesBadge.cls}-klasa`] : bmwSeriesNum ? [`${bmwSeriesNum.series}-seriya`] : [];
   const modSlugs = [...new Set([...bgAutoSlugs, baseModelSlug, modelSlug].filter(Boolean))];
-  let html = '';
+  const bgUrls = [];
   for (const bgMake of bgMakes) {
-    for (const mod of modSlugs) {
-      if (Date.now() - t0 > 6500) break;
-      const res = await fetchTextFast(`https://www.auto.bg/obiavi/avtomobili-dzhipove/${encodeURIComponent(bgMake)}/${encodeURIComponent(mod)}`, { timeoutMs: 5200, retries: 0, priority: 'high', deadlineMs: t0 + 7500 });
-      if (res.ok && res.text.includes('/obiava/')) {
-        html = res.text;
-        break;
-      }
+    if (modSlugs.length > 0) {
+      for (const mod of modSlugs) bgUrls.push(`https://www.auto.bg/obiavi/avtomobili-dzhipove/${encodeURIComponent(bgMake)}/${encodeURIComponent(mod)}`);
+    } else {
+      bgUrls.push(`https://www.auto.bg/obiavi/avtomobili-dzhipove/${encodeURIComponent(bgMake)}`);
     }
-    if (html) break;
+  }
+  let html = '';
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10200;
+  for (const u of bgUrls) {
+    if (Date.now() > stage1Deadline - 800) break;
+    const res = await fetchTextFast(u, { timeoutMs: 5600, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    if (res.ok && res.text.includes('/obiava/')) {
+      html = res.text;
+      winningUrl = u;
+      break;
+    }
   }
   if (!html) return { marketplace: 'auto.bg', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+  if (winningUrl && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`${winningUrl}/page/2`, { timeoutMs: 4800, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text && r2.text.includes('/obiava/')) html += '\n' + r2.text;
+  }
 
   const cards = html.split(/<app-advert-l\b/i).slice(1);
   let listings = cards
-    .slice(0, 30)
+    .slice(0, 70)
     .map((c, idx) => {
       const hrefM = c.match(/href="(\/obiava\/\d+[^"]*)"/i);
       const alts = [...c.matchAll(/alt="([^"]{4,})"/gi)]
@@ -6675,15 +7004,9 @@ export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '
   if (maxPrice) sp.set('maximum_price', String(maxPrice));
   if (maxKm) sp.set('maximum_mileage_km', String(maxKm));
 
-  const url = `https://www.xe.gr/automoto/results?${sp.toString()}`;
-  const res = await fetchTextFast(url, { timeoutMs: 6500, retries: 0, priority: 'high', deadlineMs: t0 + 7500 });
-  if (!res.ok || !res.text) {
-    return { marketplace: 'xe.gr', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
-  }
-
-  let rows = [];
-  const dataAttrM = res.text.match(/data-json-data="([^"]{40,})"/i);
-  if (dataAttrM) {
+  const parseXeRows = (txt) => {
+    const dataAttrM = txt.match(/data-json-data="([^"]{40,})"/i);
+    if (!dataAttrM) return [];
     try {
       const decoded = dataAttrM[1]
         .replace(/&quot;/g, '"')
@@ -6692,8 +7015,41 @@ export async function searchXeGr(query, { minYear = '', maxPrice = '', maxKm = '
         .replace(/&lt;/g, '<')
         .replace(/&gt;/g, '>');
       const parsedJson = JSON.parse(decoded);
-      if (Array.isArray(parsedJson?.results)) rows = parsedJson.results;
-    } catch {}
+      return Array.isArray(parsedJson?.results) ? parsedJson.results : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const url = `https://www.xe.gr/automoto/results?${sp.toString()}`;
+  const stage1Deadline = t0 + 10200;
+  const res = await fetchTextFast(url, { timeoutMs: 6500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+  if (!res.ok || !res.text) {
+    return { marketplace: 'xe.gr', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+  }
+
+  let rows = parseXeRows(res.text);
+  if (rows.length >= 30 && Date.now() < stage1Deadline - 1800) {
+    const extraRes = await Promise.all(
+      [2, 3].map((pg) => {
+        const spPg = new URLSearchParams(sp);
+        spPg.set('page', String(pg));
+        return fetchTextFast(`https://www.xe.gr/automoto/results?${spPg.toString()}`, {
+          timeoutMs: 4800,
+          retries: 0,
+          priority: 'page2',
+          deadlineMs: stage1Deadline,
+        });
+      })
+    );
+    const seenIds = new Set(rows.map((x) => String(x?.id || x?.url || '')));
+    for (const er of extraRes) {
+      if (!er.ok || !er.text) continue;
+      for (const x of parseXeRows(er.text)) {
+        const k = String(x?.id || x?.url || '');
+        if (k && !seenIds.has(k)) { seenIds.add(k); rows.push(x); }
+      }
+    }
   }
 
   const minPriceGuard = parsed.vehicleType === 'motorcycle' || parsed.vehicleType === 'quad' ? 400 : 1200;
@@ -8121,18 +8477,17 @@ export async function searchAutoBildDe(query, { minYear = '', maxPrice = '', max
   if (uniqueMods.length === 0) uniqueMods.push('');
 
   let offers = [];
-  const stage1Deadline = t0 + 8000;
-  for (const mod of uniqueMods) {
-    if (Date.now() > stage1Deadline - 700) break;
-    const qs = new URLSearchParams({ brand: abBrand, take: '50', skip: '0' });
+  let winningMod = null;
+  const stage1Deadline = t0 + 10200;
+  const fetchAutoBildPage = async (mod, skip, priority = 'high') => {
+    const qs = new URLSearchParams({ brand: abBrand, take: '50', skip: String(skip) });
     if (mod) qs.set('model', mod);
     const url = `https://gebrauchtwagen.autobild.de/api/offers?${qs.toString()}`;
-    const acquired = await acquireGlobalHttpSlot('high', stage1Deadline);
-    if (!acquired) break;
+    const acquired = await acquireGlobalHttpSlot(priority, stage1Deadline);
+    if (!acquired) return null;
     const ctrl = new AbortController();
     const rem = Math.min(5500, Math.max(600, stage1Deadline - Date.now() - 150));
     const timer = setTimeout(() => ctrl.abort(), rem);
-    let foundOffers = null;
     try {
       const r = await fetch(url, {
         method: 'POST',
@@ -8141,15 +8496,33 @@ export async function searchAutoBildDe(query, { minYear = '', maxPrice = '', max
       });
       if (r.ok) {
         const j = await r.json().catch(() => null);
-        if (Array.isArray(j?.offers) && j.offers.length > 0) foundOffers = j.offers;
+        if (Array.isArray(j?.offers) && j.offers.length > 0) return j.offers;
       }
     } catch {} finally {
       clearTimeout(timer);
-      releaseGlobalHttpSlot('high');
+      releaseGlobalHttpSlot(priority);
     }
+    return null;
+  };
+  for (const mod of uniqueMods) {
+    if (Date.now() > stage1Deadline - 700) break;
+    const foundOffers = await fetchAutoBildPage(mod, 0, 'high');
     if (foundOffers) {
       offers = foundOffers;
+      winningMod = mod;
       break;
+    }
+  }
+  // Paginate up to 200 live German mobile.de affiliate offers when page 1 is full!
+  if (offers.length >= 45 && winningMod !== null && Date.now() < stage1Deadline - 1800) {
+    const extraPages = await Promise.all([50, 100, 150].map((sk) => fetchAutoBildPage(winningMod, sk, 'page2')));
+    const seenIds = new Set(offers.map((o) => String(o?.id || '')));
+    for (const batch of extraPages) {
+      if (!Array.isArray(batch)) continue;
+      for (const o of batch) {
+        const id = String(o?.id || '');
+        if (id && !seenIds.has(id)) { seenIds.add(id); offers.push(o); }
+      }
     }
   }
   if (offers.length === 0) return { marketplace: 'autobild.de', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
@@ -10304,7 +10677,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v7.2-residential-proxy-${activeCatalog.length}-portals-20-global-vin-sources`,
+            build: `v7.3-deep-pagination-${activeCatalog.length}-portals-20-global-vin-sources`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,

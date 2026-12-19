@@ -930,6 +930,17 @@ test('matchesUserFilters strictly enforces minYear, maxPrice, maxKm and blocks o
   assert.equal(agg.listings[0].year, 2022);
 });
 
+test('parseMakeModelQuery strips generic vehicle noise words ("smart cars" -> "smart", "used porsche" -> "porsche")', () => {
+  const sc = parseMakeModelQuery('smart cars');
+  assert.equal(sc.makeSlug, 'smart');
+  assert.equal(sc.modelSlug, '');
+  assert.equal(sc.baseModelSlug, '');
+  assert.equal(sc.rawWithoutBodyStyle, 'smart');
+  const up = parseMakeModelQuery('used porsche 911');
+  assert.equal(up.makeSlug, 'porsche');
+  assert.equal(up.baseModelSlug, '911');
+});
+
 test('isRelevantVehicleListing enforces generation boundaries on corvette c8 and porsche 911 992', () => {
   assert.equal(
     isRelevantVehicleListing(car({ title: 'Chevrolet Corvette C8 Stingray 6.2 V8', year: 2022, priceEur: 95000 }), 'corvette c8'),
