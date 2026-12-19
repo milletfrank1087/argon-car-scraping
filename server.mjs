@@ -3678,6 +3678,7 @@ export const searchAutoUncleFi = (q, opts = {}) => searchAutoUnclePortal({ marke
 export const searchAutoUnclePl = (q, opts = {}) => searchAutoUnclePortal({ marketplace: 'autouncle.pl', host: 'www.autouncle.pl', pathPrefix: 'pl/samochody-uzywane', countryCode: 'PL', countryName: 'Poland', fxCurrency: 'PLN', query: q, ...opts });
 export const searchAutoUncleRo = (q, opts = {}) => searchAutoUnclePortal({ marketplace: 'autouncle.ro', host: 'www.autouncle.ro', pathPrefix: 'ro/masini-second-hand', countryCode: 'RO', countryName: 'Romania', fxCurrency: 'EUR', query: q, ...opts });
 export const searchAutoUnclePt = (q, opts = {}) => searchAutoUnclePortal({ marketplace: 'autouncle.pt', host: 'www.autouncle.pt', pathPrefix: 'pt/carros-usados', countryCode: 'PT', countryName: 'Portugal', fxCurrency: 'EUR', query: q, ...opts });
+export const searchAutoUncleNl = (q, opts = {}) => searchAutoUnclePortal({ marketplace: 'autouncle.nl', host: 'www.autouncle.nl', pathPrefix: 'nl-nl/gebruikte-auto', countryCode: 'NL', countryName: 'Netherlands', fxCurrency: 'EUR', query: q, ...opts });
 
 /**
  * 6. SAUTO.CZ Fast Native REST JSON API Search + Batch VIN Extraction (up to 24 ads — Czechia #1 VIN Source)
@@ -6150,49 +6151,97 @@ export async function searchLArgusFr(query, { minYear = '', maxPrice = '', maxKm
 }
 
 /**
- * FR.RENEW.AUTO (Renault Group Certified EU Used Network — 100% STRUCTURED VINs IN 1 HTTP GET!)
+ * PAN-EU RENAULT GROUP `*.RENEW.AUTO` ENGINE (FR, DE, IT, ES, NL, BE, AT, RO — 100% STRUCTURED VINs + Page 1 & 2!)
  */
-export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
+async function searchRenewAutoPortal({
+  marketplace,
+  host,
+  searchPath,
+  detailPath,
+  countryCode,
+  countryName,
+  fxCurrency = 'EUR',
+  query,
+  minYear = '',
+  maxPrice = '',
+  maxKm = '',
+}) {
   const t0 = Date.now();
   const { rawWithoutBodyStyle, baseModelSlug, mercedesBadge, bmwSeriesNum, vehicleType } = parseMakeModelQuery(query);
   if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
-    return { marketplace: 'fr.renew.auto', tookMs: 0, count: 0, top3: [], listings: [] };
+    return { marketplace, tookMs: 0, count: 0, top3: [], listings: [] };
   }
-  const frClassQ = mercedesBadge ? `mercedes classe ${mercedesBadge.cls}` : bmwSeriesNum ? `bmw serie ${bmwSeriesNum.series}` : null;
-  const qCandidates = [...new Set([rawWithoutBodyStyle, frClassQ, baseModelSlug?.replace(/-/g, ' ')].filter((s) => s && s.length >= 2))];
-  let text = '';
-  const stage1Deadline = t0 + 8000;
+  const classQ =
+    mercedesBadge
+      ? countryCode === 'DE' || countryCode === 'AT' || countryCode === 'NL'
+        ? `mercedes ${mercedesBadge.cls} klasse`
+        : `mercedes classe ${mercedesBadge.cls}`
+      : bmwSeriesNum
+        ? countryCode === 'DE' || countryCode === 'AT'
+          ? `bmw ${bmwSeriesNum.series}er`
+          : `bmw serie ${bmwSeriesNum.series}`
+        : null;
+  const qCandidates = [...new Set([rawWithoutBodyStyle, classQ, baseModelSlug?.replace(/-/g, ' ')].filter((s) => s && s.length >= 2))];
+  let combinedText = '';
+  let winningCand = null;
+  const stage1Deadline = t0 + 10200;
   for (const cand of qCandidates) {
     if (Date.now() > stage1Deadline - 700) break;
-    const res = await fetchTextFast(`https://fr.renew.auto/achat-vehicules-occasions.html?query=${encodeURIComponent(cand)}`, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    const res = await fetchTextFast(`https://${host}${searchPath}?query=${encodeURIComponent(cand)}`, {
+      timeoutMs: 6000,
+      retries: 0,
+      priority: 'high',
+      deadlineMs: stage1Deadline,
+    });
     if (res.ok && res.text) {
       const normalized = res.text.replace(/\\"/g, '"').replace(/\\u002F/g, '/');
       if (/"vin":"[A-HJ-NPR-Z0-9]{17}"/.test(normalized)) {
-        text = normalized;
+        combinedText = normalized;
+        winningCand = cand;
         break;
       }
     }
   }
-  if (!text) return { marketplace: 'fr.renew.auto', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+  if (!combinedText) return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+
+  // Adaptive page 2 (up to ~48 100%-VIN certified cars per country!)
+  const p1Vins = (combinedText.match(/"vin":"[A-HJ-NPR-Z0-9]{17}"/g) || []).length;
+  if (winningCand && p1Vins >= 20 && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`https://${host}${searchPath}?query=${encodeURIComponent(winningCand)}&page=2`, {
+      timeoutMs: 4800,
+      retries: 0,
+      priority: 'page2',
+      deadlineMs: stage1Deadline,
+    });
+    if (r2.ok && r2.text) {
+      const norm2 = r2.text.replace(/\\"/g, '"').replace(/\\u002F/g, '/');
+      if (/"vin":"[A-HJ-NPR-Z0-9]{17}"/.test(norm2)) combinedText += '\n' + norm2;
+    }
+  }
+
   const seenVins = new Set();
   let listings = [];
-  const vinMatches = [...text.matchAll(/"vin":"([A-HJ-NPR-Z0-9]{17})"/g)];
-  for (let i = 0; i < vinMatches.length && listings.length < 40; i++) {
+  const vinMatches = [...combinedText.matchAll(/"vin":"([A-HJ-NPR-Z0-9]{17})"/g)];
+  const fxRate = fxCurrency === 'EUR' ? 1 : getFxRate(fxCurrency);
+  const minRawPrice = fxCurrency === 'RON' ? 4000 : 1000;
+  for (let i = 0; i < vinMatches.length && listings.length < 60; i++) {
     const m = vinMatches[i];
     const vin = cleanVin(m[1]);
     if (!vin || seenVins.has(vin)) continue;
     seenVins.add(vin);
     const prevEnd = i > 0 ? vinMatches[i - 1].index + 20 : Math.max(0, m.index - 3000);
     const nextStart = i + 1 < vinMatches.length ? vinMatches[i + 1].index : m.index + 6500;
-    const preSlice = text.slice(Math.max(prevEnd, m.index - 2400), m.index);
-    const postSlice = text.slice(m.index, Math.min(nextStart, m.index + 6500));
+    const preSlice = combinedText.slice(Math.max(prevEnd, m.index - 2400), m.index);
+    const postSlice = combinedText.slice(m.index, Math.min(nextStart, m.index + 6500));
 
     const brand = postSlice.match(/"brand":\{[^}]{0,120}"label":"([^"]+)"/)?.[1] || '';
     const model = postSlice.match(/"model":\{[^}]{0,160}"label":"([^"]+)"/)?.[1] || '';
     const version = postSlice.match(/"version":\{[^}]{0,180}"label":"([^"]+)"/)?.[1]?.trim() || '';
-    const allPrices = [...postSlice.matchAll(/"priceWithTaxes":(\d+(?:\.\d+)?)/g)].map((p) => Number(p[1])).filter((n) => n >= 1000 && n < 2000000);
-    // Renault Renew emits originalPrices[0].priceWithTaxes first and actual selling priceWithTaxes second
-    const priceEur = allPrices.length >= 2 ? allPrices[allPrices.length - 1] : allPrices[0] || null;
+    const allPrices = [...postSlice.matchAll(/"priceWithTaxes":(\d+(?:\.\d+)?)/g)]
+      .map((p) => Number(p[1]))
+      .filter((n) => n >= minRawPrice && n < 10000000);
+    const rawPrice = allPrices.length >= 2 ? allPrices[allPrices.length - 1] : allPrices[0] || null;
+    const priceEur = rawPrice ? Math.round(rawPrice / fxRate) : null;
     const mileageKm = Number(postSlice.match(/"mileage":(\d+)/)?.[1] || 0) || null;
     const firstRegFull = postSlice.match(/"firstRegistrationDate":"(\d{4}-\d{2}-\d{2})"/)?.[1] || null;
     const year = Number(postSlice.match(/"modelYear":(\d{4})/)?.[1] || 0) || parseYear(firstRegFull);
@@ -6202,7 +6251,7 @@ export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', ma
     const fuelType = postSlice.match(/"energy":\{[^}]{0,220}"label":"([^"]+)"/)?.[1] || null;
     const gearbox = preSlice.match(/"transmission":\{[^}]{0,120}"label":"([^"]+)"/)?.[1] || null;
     const locality = postSlice.match(/"locality":"([^"]+)"/)?.[1] || null;
-    const dealerName = postSlice.match(/"vehicleExhibitionSite":\{[\s\S]{0,400}?"name":"([^"]+)"/)?.[1] || 'Renew Certified FR';
+    const dealerName = postSlice.match(/"vehicleExhibitionSite":\{[\s\S]{0,400}?"name":"([^"]+)"/)?.[1] || `Renew Certified ${countryCode}`;
     const productId = postSlice.match(/"productId":"([^"]+)"/)?.[1] || postSlice.match(/"identifier":"([^"]+)"/)?.[1] || null;
     const imgMatch = preSlice.match(/"url":"(https:\/\/[^"]+_(?:medium|large)\.(?:jpg|jpeg|webp|png))"/i) || preSlice.match(/"(https:\/\/[^"]+\.(?:jpg|jpeg|webp|png))"/i);
     const title = [brand, version && version.toLowerCase().includes(model.toLowerCase()) ? version : `${model} ${version}`.trim()].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
@@ -6210,16 +6259,16 @@ export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', ma
     const crashed = detectDamagedOrSalvage(title);
     const regDisplay = firstRegFull ? `${firstRegFull.slice(5, 7)}/${firstRegFull.slice(0, 4)}` : (year ? String(year) : null);
     listings.push({
-      marketplace: 'fr.renew.auto',
-      country: 'FR',
-      id: `fr-rn-${vin}`,
+      marketplace,
+      country: countryCode,
+      id: `${countryCode.toLowerCase()}-rn-${vin}`,
       title,
       variant: version || null,
       year,
       registration: regDisplay,
       ...(firstRegFull ? { registrationFullDate: firstRegFull } : {}),
-      priceEur: Math.round(priceEur),
-      priceFormatted: `€ ${Math.round(priceEur).toLocaleString('en-US')}`,
+      priceEur,
+      priceFormatted: fxCurrency === 'EUR' ? `€ ${priceEur.toLocaleString('en-US')}` : `€ ${priceEur.toLocaleString('en-US')} (${Math.round(rawPrice).toLocaleString('en-US')} ${fxCurrency})`,
       negotiable: false,
       mileageKm,
       mileageFormatted: mileageKm ? `${mileageKm.toLocaleString('en-US')} km` : null,
@@ -6229,14 +6278,14 @@ export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', ma
       gearbox,
       sellerType: 'Dealer',
       sellerName: dealerName,
-      location: locality ? `${locality}, France` : 'France',
+      location: locality ? `${locality}, ${countryName}` : countryName,
       vin,
       inspectedBadge: true,
       accidentFree: !crashed,
       crashed,
       damaged: crashed,
       thumbnail: imgMatch ? imgMatch[1] : null,
-      url: productId ? `https://fr.renew.auto/achat-vehicules-occasions/detail.html?productId=${encodeURIComponent(productId)}` : 'https://fr.renew.auto/achat-vehicules-occasions.html',
+      url: productId ? `https://${host}${detailPath}?productId=${encodeURIComponent(productId)}` : `https://${host}${searchPath}`,
     });
   }
 
@@ -6254,8 +6303,17 @@ export async function searchRenewAutoFr(query, { minYear = '', maxPrice = '', ma
   );
 
   const ranked = scoreAndRankListings(listings, query);
-  return { marketplace: 'fr.renew.auto', tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
+  return { marketplace, tookMs: Date.now() - t0, count: listings.length, top3: ranked.slice(0, 3), listings: ranked };
 }
+
+export const searchRenewAutoFr = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'fr.renew.auto', host: 'fr.renew.auto', searchPath: '/achat-vehicules-occasions.html', detailPath: '/achat-vehicules-occasions/detail.html', countryCode: 'FR', countryName: 'France', fxCurrency: 'EUR', query: q, ...opts });
+export const searchRenewAutoDe = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'de.renew.auto', host: 'de.renew.auto', searchPath: '/suche.html', detailPath: '/suche/fahrzeugangaben.html', countryCode: 'DE', countryName: 'Germany', fxCurrency: 'EUR', query: q, ...opts });
+export const searchRenewAutoIt = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'it.renew.auto', host: 'it.renew.auto', searchPath: '/acquista-auto-usate.html', detailPath: '/acquista-auto-usate/dettagli.html', countryCode: 'IT', countryName: 'Italy', fxCurrency: 'EUR', query: q, ...opts });
+export const searchRenewAutoEs = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'es.renew.auto', host: 'es.renew.auto', searchPath: '/vehiculos.html', detailPath: '/vehiculos/detalle.html', countryCode: 'ES', countryName: 'Spain', fxCurrency: 'EUR', query: q, ...opts });
+export const searchRenewAutoNl = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'nl.renew.auto', host: 'nl.renew.auto', searchPath: '/occasion-kopen.html', detailPath: '/occasion-kopen/details.html', countryCode: 'NL', countryName: 'Netherlands', fxCurrency: 'EUR', query: q, ...opts });
+export const searchRenewAutoBe = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'fr-be.renew.auto', host: 'fr-be.renew.auto', searchPath: '/achat-vehicules-occasions.html', detailPath: '/achat-vehicules-occasions/details.html', countryCode: 'BE', countryName: 'Belgium', fxCurrency: 'EUR', query: q, ...opts });
+export const searchRenewAutoAt = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'at.renew.auto', host: 'at.renew.auto', searchPath: '/gebrauchtwagen.html', detailPath: '/gebrauchtwagen/fahrzeugdetails.html', countryCode: 'AT', countryName: 'Austria', fxCurrency: 'EUR', query: q, ...opts });
+export const searchRenewAutoRo = (q, opts = {}) => searchRenewAutoPortal({ marketplace: 'ro.renew.auto', host: 'ro.renew.auto', searchPath: '/vehicule-de-ocazie.html', detailPath: '/vehicule-de-ocazie/detalii.html', countryCode: 'RO', countryName: 'Romania', fxCurrency: 'RON', query: q, ...opts });
 
 /**
  * CARVAGO.COM (Pan-EU Certified Dealer Aggregator — STRICTLY EU-27 FILTERED!)
@@ -9843,6 +9901,13 @@ const VIN_CAPABLE_PORTALS = new Set([
   'autobazar.eu',
   'largus.fr',
   'fr.renew.auto',
+  'de.renew.auto',
+  'it.renew.auto',
+  'es.renew.auto',
+  'nl.renew.auto',
+  'fr-be.renew.auto',
+  'at.renew.auto',
+  'ro.renew.auto',
   'instamotion.com',
   'vroom.be',
   'blocket.se',
@@ -9905,6 +9970,7 @@ export const PORTAL_CATALOG = [
   { id: 'autobild.de', label: 'DE — autobild.de (mobile.de 961k Feed)', country: 'DE', badge: 'mobile.de Feed', keys: ['autobild', 'autobild.de'], fn: searchAutoBildDe },
   { id: 'pkw.de', label: 'DE — pkw.de (115k DE JSON API)', country: 'DE', badge: 'DE JSON', keys: ['pkw', 'pkw.de'], fn: searchPkwDe },
   { id: 'instamotion.com', label: 'DE — instamotion.com (DE Certified + VINs)', country: 'DE', badge: 'DE + VINs', keys: ['instamotion', 'instamotion.com'], fn: searchInstamotionDe },
+  { id: 'de.renew.auto', label: 'DE — de.renew.auto (100% VINs)', country: 'DE', badge: '100% VINs', keys: ['renewde', 'de.renew.auto'], fn: searchRenewAutoDe },
   { id: 'kleinanzeigen.de', label: 'DE — kleinanzeigen.de (Live DE + VINs)', country: 'DE', badge: 'DE + VINs', keys: ['kleinanzeigen', 'kleinanzeigen.de'], fn: searchKleinanzeigenDe },
   // France (FR)
   { id: 'largus.fr', label: "FR — L'Argus (100% Search VINs)", country: 'FR', badge: '100% VINs', keys: ['largus', 'largus.fr'], fn: searchLArgusFr },
@@ -9915,17 +9981,23 @@ export const PORTAL_CATALOG = [
   { id: 'autotrader.nl', label: 'NL — autotrader.nl (RDW Plates)', country: 'NL', badge: 'RDW Plates', keys: ['autotrader', 'autotrader.nl'], fn: searchAutoTraderNl },
   { id: 'marktplaats.nl', label: 'NL — marktplaats.nl (RDW)', country: 'NL', badge: 'RDW Plates', keys: ['marktplaats', 'marktplaats.nl'], fn: searchMarktplaatsNl },
   { id: 'gaspedaal.nl', label: 'NL — gaspedaal.nl', country: 'NL', badge: 'NL Aggregator', keys: ['gaspedaal', 'gaspedaal.nl'], fn: searchGaspedaalNl },
+  { id: 'autouncle.nl', label: 'NL — autouncle.nl', country: 'NL', badge: 'NL Aggregator', keys: ['autounclenl', 'autouncle.nl'], fn: searchAutoUncleNl },
+  { id: 'nl.renew.auto', label: 'NL — nl.renew.auto (100% VINs)', country: 'NL', badge: '100% VINs', keys: ['renewnl', 'nl.renew.auto'], fn: searchRenewAutoNl },
   // Belgium (BE — Car-Pass VHR)
   { id: '2dehands.be', label: 'BE — 2dehands.be (Car-Pass)', country: 'BE', badge: 'Car-Pass', keys: ['2dehands', '2dehands.be'], fn: search2dehandsBe },
   { id: '2ememain.be', label: 'BE — 2ememain.be (FR Car-Pass)', country: 'BE', badge: 'Car-Pass', keys: ['2ememain', '2ememain.be'], fn: search2ememainBe },
   { id: 'vroom.be', label: 'BE — vroom.be (Car-Pass + VINs)', country: 'BE', badge: 'Car-Pass + VINs', keys: ['vroom', 'vroom.be'], fn: searchVroomBe },
+  { id: 'fr-be.renew.auto', label: 'BE — fr-be.renew.auto (100% VINs)', country: 'BE', badge: '100% VINs', keys: ['renewbe', 'fr-be.renew.auto'], fn: searchRenewAutoBe },
   // Austria (AT — Zero-WAF)
   { id: 'dasweltauto.at', label: 'AT — dasweltauto.at (100% VINs)', country: 'AT', badge: '100% VINs', keys: ['dasweltautoat', 'dasweltauto.at'], fn: searchDasWeltAutoAt },
+  { id: 'at.renew.auto', label: 'AT — at.renew.auto (100% VINs)', country: 'AT', badge: '100% VINs', keys: ['renewat', 'at.renew.auto'], fn: searchRenewAutoAt },
   { id: 'gebrauchtwagen.at', label: 'AT — gebrauchtwagen.at', country: 'AT', badge: 'AT Market', keys: ['gebrauchtwagenat', 'gebrauchtwagen.at'], fn: searchGebrauchtwagenAt },
   { id: 'autouncle.at', label: 'AT — autouncle.at', country: 'AT', badge: 'AT Aggregator', keys: ['autouncleat', 'autouncle.at'], fn: searchAutoUncleAt },
   // Italy (IT) & Spain (ES — Zero-WAF Cloud-Verified Portals; AutoScout24 EU also queries IT & ES slices)
   { id: 'automobile.it', label: 'IT — automobile.it', country: 'IT', badge: 'IT Market', keys: ['automobileit', 'automobile.it'], fn: searchAutomobileIt },
+  { id: 'it.renew.auto', label: 'IT — it.renew.auto (100% VINs)', country: 'IT', badge: '100% VINs', keys: ['renewit', 'it.renew.auto'], fn: searchRenewAutoIt },
   { id: 'coches.com', label: 'ES — coches.com (ES Plates)', country: 'ES', badge: 'ES Plates', keys: ['coches', 'coches.com'], fn: searchCochesCom },
+  { id: 'es.renew.auto', label: 'ES — es.renew.auto (100% VINs)', country: 'ES', badge: '100% VINs', keys: ['renewes', 'es.renew.auto'], fn: searchRenewAutoEs },
   // Sweden (SE — Car.info Registry), Denmark (DK — DMR Registry) & Finland (FI)
   { id: 'blocket.se', label: 'SE — blocket.se (VINs + SE Reg)', country: 'SE', badge: 'VINs + SE Reg', keys: ['blocket', 'blocket.se'], fn: searchBlocketSe },
   { id: 'bytbil.com', label: 'SE — bytbil.com (SE Reg → VINs)', country: 'SE', badge: 'SE Reg → VINs', keys: ['bytbil', 'bytbil.com'], fn: searchBytbilSe },
@@ -9966,6 +10038,7 @@ export const PORTAL_CATALOG = [
   { id: 'autovit.ro', label: 'RO — autovit.ro (AES VINs)', country: 'RO', badge: 'Decrypted VINs', keys: ['autovit', 'autovit.ro'], fn: searchAutovitRo },
   { id: 'olx.ro', label: 'RO — olx.ro (Structured VINs)', country: 'RO', badge: 'Structured VINs', keys: ['olxro', 'olx.ro'], fn: searchOlxRo },
   { id: 'dasweltauto.ro', label: 'RO — dasweltauto.ro (100% VINs)', country: 'RO', badge: '100% VINs', keys: ['dasweltautoro', 'dasweltauto.ro'], fn: searchDasWeltAutoRo },
+  { id: 'ro.renew.auto', label: 'RO — ro.renew.auto (100% VINs)', country: 'RO', badge: '100% VINs', keys: ['renewro', 'ro.renew.auto'], fn: searchRenewAutoRo },
   { id: 'autouncle.ro', label: 'RO — autouncle.ro', country: 'RO', badge: 'RO Aggregator', keys: ['autounclero', 'autouncle.ro'], fn: searchAutoUncleRo },
   // Bulgaria (BG)
   { id: 'dasweltauto.bg', label: 'BG — dasweltauto.bg (100% VINs)', country: 'BG', badge: '100% VINs', keys: ['dasweltautobg', 'dasweltauto.bg'], fn: searchDasWeltAutoBg },
@@ -10677,7 +10750,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v7.3-deep-pagination-${activeCatalog.length}-portals-20-global-vin-sources`,
+            build: `v7.4-renew-eu8-autouncle-nl-${activeCatalog.length}-portals-20-global-vin-sources`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,

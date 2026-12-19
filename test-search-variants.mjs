@@ -785,8 +785,8 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all 27 Member States (74 total, zero UK/CH/NO)', () => {
-  assert.equal(PORTAL_CATALOG.length, 74);
+test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all 27 Member States (82 direct + 4 proxied = 86 total, zero UK/CH/NO)', () => {
+  assert.equal(PORTAL_CATALOG.length, 82);
   const coveredCountries = new Set(PORTAL_CATALOG.map((p) => p.country).filter((c) => c !== 'EU'));
   for (const cc of EU27_COUNTRY_CODES) {
     assert.ok(coveredCountries.has(cc), `EU-27 Member State missing direct portal coverage: ${cc}`);
@@ -842,13 +842,13 @@ test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all
   assert.equal(tasks.length, getActivePortalCatalog().length);
 });
 
-test('RESIDENTIAL_PROXY_PORTALS dynamically expands active catalog from 74 to 78 when RESIDENTIAL_PROXY_URL is set', () => {
+test('RESIDENTIAL_PROXY_PORTALS dynamically expands active catalog from 82 to 86 when RESIDENTIAL_PROXY_URL is set', () => {
   const prev = process.env.RESIDENTIAL_PROXY_URL;
   try {
     delete process.env.RESIDENTIAL_PROXY_URL;
     assert.equal(parseResidentialProxyConfig(), null);
-    assert.equal(getActivePortalCatalog().length, 74);
-    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 74);
+    assert.equal(getActivePortalCatalog().length, 82);
+    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 82);
 
     assert.equal(parseResidentialProxyConfig('invalid-url'), null);
     const parsed = parseResidentialProxyConfig('http://u1:p1_country-gr@proxy.example.com:12321');
@@ -858,12 +858,12 @@ test('RESIDENTIAL_PROXY_PORTALS dynamically expands active catalog from 74 to 78
 
     process.env.RESIDENTIAL_PROXY_URL = 'http://u1:p1@proxy.example.com:12321';
     const active = getActivePortalCatalog();
-    assert.equal(active.length, 78);
+    assert.equal(active.length, 86);
     assert.equal(active[0].id, 'car.gr');
     for (const id of ['car.gr', 'willhaben.at', 'subito.it', 'wallapop.com']) {
       assert.ok(active.some((p) => p.id === id), `Expected proxied portal ${id}`);
     }
-    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 78);
+    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 86);
     assert.equal(RESIDENTIAL_PROXY_PORTALS.length, 4);
   } finally {
     if (prev === undefined) delete process.env.RESIDENTIAL_PROXY_URL;
