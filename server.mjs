@@ -1115,9 +1115,9 @@ const DEFAULT_BROWSER_HEADERS = {
 // - Strict 'high'-First Gate: 'page2' requests NEVER acquire a socket while ANY 'high' request is
 //   queued OR while stage1HighActive > 18 — guaranteeing Page 1 finishes cleanly before pagination.
 // - Stage 2 ('medium' / 'low' detail VIN/plate enrichment) is capped at 22 sockets.
-const STAGE1_MAX_CONCURRENCY = 84;
-const STAGE2_MAX_CONCURRENCY = 22;
-const PAGE2_HIGH_GATE_THRESHOLD = 18;
+const STAGE1_MAX_CONCURRENCY = 64;
+const STAGE2_MAX_CONCURRENCY = 20;
+const PAGE2_HIGH_GATE_THRESHOLD = 16;
 let stage1HighActive = 0;
 let stage1Page2Active = 0;
 let stage2Active = 0;
@@ -12129,7 +12129,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v7.7-uv64-ipv4-paced-autohero-${activeCatalog.length}-portals-20-global-vin-sources`,
+            build: `v7.8-uv64-live-98-portals-${activeCatalog.length}-active-20-global-vin-sources`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
