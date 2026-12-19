@@ -785,8 +785,8 @@ test('scanHtmlForVinAndSpecs slices Kleinanzeigen sidebar after viewad-similarit
   assert.equal(res.crashed, false);
 });
 
-test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all 27 Member States (102 direct + 4 proxied = 106 total, zero UK/CH/NO)', () => {
-  assert.equal(PORTAL_CATALOG.length, 102);
+test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all 27 Member States (94 direct + 4 proxied = 98 total, zero UK/CH/NO)', () => {
+  assert.equal(PORTAL_CATALOG.length, 94);
   const coveredCountries = new Set(PORTAL_CATALOG.map((p) => p.country).filter((c) => c !== 'EU'));
   for (const cc of EU27_COUNTRY_CODES) {
     assert.ok(coveredCountries.has(cc), `EU-27 Member State missing direct portal coverage: ${cc}`);
@@ -827,15 +827,7 @@ test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all
     ['custojusto.pt', 'PT'],
     ['hrmotor.com', 'ES'],
     ['cardoen.be', 'BE'],
-    ['autohero.de', 'DE'],
-    ['autohero.fr', 'FR'],
-    ['autohero.it', 'IT'],
-    ['autohero.es', 'ES'],
-    ['autohero.nl', 'NL'],
-    ['autohero.be', 'BE'],
-    ['autohero.at', 'AT'],
-    ['autohero.pl', 'PL'],
-    ['autohero.se', 'SE'],
+    ['autohero.com', 'EU'],
     ['paruvendu.fr', 'FR'],
     ['sprzedajemy.pl', 'PL'],
     ['saka.fi', 'FI'],
@@ -862,13 +854,13 @@ test('PORTAL_CATALOG registers strictly EU-27 zero-WAF live portals covering all
   assert.equal(tasks.length, getActivePortalCatalog().length);
 });
 
-test('RESIDENTIAL_PROXY_PORTALS dynamically expands active catalog from 102 to 106 when RESIDENTIAL_PROXY_URL is set', () => {
+test('RESIDENTIAL_PROXY_PORTALS dynamically expands active catalog from 94 to 98 when RESIDENTIAL_PROXY_URL is set', () => {
   const prev = process.env.RESIDENTIAL_PROXY_URL;
   try {
     delete process.env.RESIDENTIAL_PROXY_URL;
     assert.equal(parseResidentialProxyConfig(), null);
-    assert.equal(getActivePortalCatalog().length, 102);
-    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 102);
+    assert.equal(getActivePortalCatalog().length, 94);
+    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 94);
 
     assert.equal(parseResidentialProxyConfig('invalid-url'), null);
     const parsed = parseResidentialProxyConfig('http://u1:p1_country-gr@proxy.example.com:12321');
@@ -878,12 +870,12 @@ test('RESIDENTIAL_PROXY_PORTALS dynamically expands active catalog from 102 to 1
 
     process.env.RESIDENTIAL_PROXY_URL = 'http://u1:p1@proxy.example.com:12321';
     const active = getActivePortalCatalog();
-    assert.equal(active.length, 106);
+    assert.equal(active.length, 98);
     assert.equal(active[0].id, 'car.gr');
     for (const id of ['car.gr', 'willhaben.at', 'subito.it', 'wallapop.com']) {
       assert.ok(active.some((p) => p.id === id), `Expected proxied portal ${id}`);
     }
-    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 106);
+    assert.equal(getActiveMarketplaceTasks('bmw i8').length, 98);
     assert.equal(RESIDENTIAL_PROXY_PORTALS.length, 4);
   } finally {
     if (prev === undefined) delete process.env.RESIDENTIAL_PROXY_URL;
