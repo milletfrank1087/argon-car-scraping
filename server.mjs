@@ -1103,18 +1103,18 @@ const DEFAULT_BROWSER_HEADERS = {
   'Sec-Fetch-User': '?1',
 };
 
-// 3-Tier Priority Outbound HTTP Gate (v7.5 Anti-Saturation Scheduler):
-// - Stage 1 ('high' = Page 1, 'page2' = Pagination Pages 2-4) is capped at 56 sockets so Contabo VPS
-//   never saturates TCP/TLS/NIC during 93-portal fan-outs.
+// 3-Tier Priority Outbound HTTP Gate (v7.6 Anti-Saturation Scheduler for 106 Portals):
+// - Stage 1 ('high' = Page 1, 'page2' = Pagination Pages 2-4) is capped at 44 sockets so Contabo VPS
+//   smoothly runs 2-3 fast waves with zero DNS/TLS SYN saturation during 106-portal fan-outs.
 // - Strict 'high'-First Gate: 'page2' requests NEVER acquire a socket while ANY 'high' request is
-//   queued OR while stage1HighActive > 16 — guaranteeing all ~93 portals' Page-1 fetches finish
-//   cleanly in 2-4s before multi-page pagination floods the freed sockets.
-// - Stage 2 ('medium' / 'low' detail VIN/plate enrichment) is capped at 20 sockets.
+//   queued OR while stage1HighActive > 14 — guaranteeing all ~106 portals' Page-1 fetches finish
+//   cleanly before multi-page pagination floods the freed sockets.
+// - Stage 2 ('medium' / 'low' detail VIN/plate enrichment) is capped at 18 sockets.
 // - Deadline-aware queue acquisition + Promise.race hard timeout + finally release make slot leaks
 //   or >deadlineMs hangs mathematically impossible.
-const STAGE1_MAX_CONCURRENCY = 56;
-const STAGE2_MAX_CONCURRENCY = 20;
-const PAGE2_HIGH_GATE_THRESHOLD = 16;
+const STAGE1_MAX_CONCURRENCY = 44;
+const STAGE2_MAX_CONCURRENCY = 18;
+const PAGE2_HIGH_GATE_THRESHOLD = 14;
 let stage1HighActive = 0;
 let stage1Page2Active = 0;
 let stage2Active = 0;
@@ -6199,7 +6199,8 @@ async function searchRenewAutoPortal({
   const qCandidates = [...new Set([expandedQ, makeModelQ, rawWithoutBodyStyle, classQ, baseModelSlug?.replace(/-/g, ' ')].filter((s) => s && s.length >= 2))];
   let combinedText = '';
   let winningCand = null;
-  const stage1Deadline = t0 + 10200;
+  let bestVinCount = 0;
+  const stage1Deadline = t0 + 10800;
   for (const cand of qCandidates) {
     if (Date.now() > stage1Deadline - 700) break;
     const res = await fetchTextFast(`https://${host}${searchPath}?query=${encodeURIComponent(cand)}`, {
@@ -6210,11 +6211,15 @@ async function searchRenewAutoPortal({
     });
     if (res.ok && res.text) {
       const normalized = res.text.replace(/\\"/g, '"').replace(/\\u002F/g, '/');
-      if (/"vin":"[A-HJ-NPR-Z0-9]{17}"/.test(normalized)) {
+      const vCount = new Set([...normalized.matchAll(/"vin":"([A-HJ-NPR-Z0-9]{17})"/g)].map((m) => m[1])).size;
+      if (vCount > bestVinCount) {
+        bestVinCount = vCount;
         combinedText = normalized;
         winningCand = cand;
-        break;
       }
+      // Fast exit when we already got strong yield (>= 6 VINs); otherwise check model-only candidate
+      // (fixes e.g. de/nl/be.renew.auto indexing "VW Golf" where "volkswagen golf" returns 1 VIN vs "golf" returning 24!)
+      if (bestVinCount >= 6) break;
     }
   }
   if (!combinedText) return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
@@ -9896,7 +9901,22 @@ export async function searchIndexHr(query, { minYear = '', maxPrice = '', maxKm 
 }
 
 /**
- * Balanced JSON array extractor for Next.js App Router `__next_f` escaped payloads.
+ * Properly decodes Next.js App Router `self.__next_f.push([1,"..."])` string chunks via JSON.parse
+ * so embedded quotes / backslashes inside vehicle titles never corrupt JSON extraction.
+ */
+function decodeNextFlightPayload(html) {
+  if (!html) return '';
+  const chunks = [];
+  for (const m of html.matchAll(/self\.__next_f\.push\(\[1,"([\s\S]*?)"\]\)/g)) {
+    try {
+      chunks.push(JSON.parse(`"${m[1]}"`));
+    } catch {}
+  }
+  return chunks.length > 0 ? chunks.join('') : html.replace(/\\"/g, '"');
+}
+
+/**
+ * Balanced JSON array extractor for Next.js App Router `__next_f` decoded payloads.
  */
 function extractBalancedJsonArrayAt(text, openBracketIdx) {
   if (openBracketIdx < 0 || text[openBracketIdx] !== '[') return [];
@@ -10137,7 +10157,7 @@ export async function searchOcasionPlusEs(query, { minYear = '', maxPrice = '', 
     urlCandidates.push(`https://www.ocasionplus.com/coches-segunda-mano/${encodeURIComponent(makeSlug)}`);
   }
   const parseOpData = (txt) => {
-    const un = txt.replace(/\\"/g, '"');
+    const un = decodeNextFlightPayload(txt);
     const idx = un.indexOf('"vehicleList":{"data":[');
     if (idx < 0) return [];
     const arrIdx = un.indexOf('[', idx);
@@ -10239,7 +10259,7 @@ export async function searchViaBovagNl(query, { minYear = '', maxPrice = '', max
     urlCandidates.push(`https://www.viabovag.nl/auto/merk-${encodeURIComponent(makeSlug)}`);
   }
   const parseVbResults = (txt) => {
-    const un = txt.replace(/\\"/g, '"');
+    const un = decodeNextFlightPayload(txt);
     const mobIdx = un.indexOf('"mobilityType":"auto"');
     if (mobIdx < 0) return [];
     const resIdx = un.lastIndexOf('"results":[', mobIdx);
@@ -10662,6 +10682,530 @@ export async function searchCardoenBe(query, { minYear = '', maxPrice = '', maxK
 }
 
 /**
+ * PAN-EU AUTOHERO CERTIFIED DEALER NETWORK (9 EU-27 Countries: DE, FR, IT, ES, NL, BE, AT, PL, SE!)
+ * Parses SSR `window.__APOLLO_STATE__` `searchAdV9AdsV2` directly (zero WAF, exact CO2, accidents, pre-owners, VAT).
+ */
+async function searchAutoHeroPortal({ marketplace, pathPrefix, countryCode, countryName, defaultCurrency = 'EUR', query, minYear = '', maxPrice = '', maxKm = '' }) {
+  const t0 = Date.now();
+  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  if (!makeSlug || vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
+    return { marketplace, tookMs: 0, count: 0, top3: [], listings: [] };
+  }
+  const ahBrand = makeSlug === 'mercedes-benz' ? 'mercedes-benz' : makeSlug;
+  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const urls = [];
+  for (const m of modSlugs) {
+    urls.push(`https://www.autohero.com/${pathPrefix}/search/?brand=${encodeURIComponent(ahBrand)}&modelFamily=${encodeURIComponent(m)}`);
+    urls.push(`https://www.autohero.com/${pathPrefix}/search/?brand=${encodeURIComponent(ahBrand)}&model=${encodeURIComponent(m)}`);
+  }
+  if (urls.length === 0) {
+    urls.push(`https://www.autohero.com/${pathPrefix}/search/?brand=${encodeURIComponent(ahBrand)}`);
+  }
+
+  const parseApolloAds = (txt) => {
+    const m = txt.match(/window\.__APOLLO_STATE__\s*=\s*("(?:[^"\\]|\\.)*")/);
+    if (!m) return [];
+    try {
+      const rq = JSON.parse(JSON.parse(m[1]))?.ROOT_QUERY || {};
+      const key = Object.keys(rq).find((k) => k.startsWith('searchAdV9AdsV2'));
+      return key && Array.isArray(rq[key]?.data) ? rq[key].data : [];
+    } catch {
+      return [];
+    }
+  };
+
+  let items = [];
+  const stage1Deadline = t0 + 10800;
+  for (const u of [...new Set(urls)]) {
+    if (Date.now() > stage1Deadline - 700) break;
+    const res = await fetchTextFast(u, { timeoutMs: 6000, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    if (!res.ok || !res.text) continue;
+    const found = parseApolloAds(res.text);
+    if (found.length > 0) {
+      items = found;
+      break;
+    }
+  }
+  if (items.length === 0) return { marketplace, tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+
+  const fuelMap = { 1039: 'Petrol', 1040: 'Diesel', 1041: 'LPG', 1042: 'CNG', 1044: 'Electric', 1045: 'Hybrid', 1046: 'Hybrid', 1047: 'Plug-in Hybrid', 1048: 'Mild Hybrid' };
+  const gearMap = { 1138: 'Manual', 1139: 'Automatic' };
+
+  let listings = items
+    .map((x) => {
+      const minor = Number(x.offerPrice?.amountMinorUnits || 0);
+      const div = Number(x.offerPrice?.conversionMajor || 100) || 100;
+      const rawPrice = minor / div;
+      if (!rawPrice || rawPrice < 500) return null;
+      const curr = String(x.offerPrice?.currency || defaultCurrency).toUpperCase();
+      const fx = curr === 'EUR' ? 1 : getFxRate(curr);
+      const priceEur = Math.round(rawPrice / fx);
+      const itemCc = normalizeEuCountryCode(x.countryCode) || countryCode;
+      if (!EU27_COUNTRY_CODES.has(itemCc)) return null;
+      const regRaw = String(x.registration || '');
+      const regM = regRaw.match(/^(\d{4})(\d{2})(\d{2})/);
+      const year = Number(x.firstRegistrationYear || x.builtYear || 0) || (regM ? Number(regM[1]) : null);
+      const regDisp = regM ? `${regM[2]}/${regM[1]}` : (year ? String(year) : null);
+      const firstRegFull = regM ? `${regM[1]}-${regM[2]}-${regM[3]}` : null;
+      const mileageKm = Number(x.mileage?.distance || 0) || null;
+      const powerHp = Number(x.horsePower || 0) || (x.kw ? Math.round(Number(x.kw) * 1.35962) : null);
+      const co2 = Number(x.co2Value || 0) > 0 && Number(x.co2Value) <= 600 ? Number(x.co2Value) : (x.fuelType === 1044 ? 0 : null);
+      const fuelType = fuelMap[x.fuelType] || (x.isPluginSystem ? 'Plug-in Hybrid' : null);
+      const gearbox = gearMap[x.gearType] || null;
+      const title = [x.manufacturer, x.model, x.subType, x.subTypeExtra].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+      const crashed = Number(x.numberOfAccidents || 0) > 0 || detectDamagedOrSalvage(title);
+      const vatDeductible = Number(x.vatType) === 1054;
+      const marginScheme = Number(x.vatType) === 1053;
+      const thumb = x.mainImageUrl ? x.mainImageUrl.replace('{size}', '768x432-') : (x.ahMainImageUrl ? x.ahMainImageUrl.replace('{size}', '') : null);
+      const listedIso = x.firstPublishedAt?.match(/^(\d{4})(\d{2})(\d{2})/) ? `${x.firstPublishedAt.slice(0, 4)}-${x.firstPublishedAt.slice(4, 6)}-${x.firstPublishedAt.slice(6, 8)}` : null;
+      return {
+        marketplace,
+        country: itemCc,
+        id: `${countryCode.toLowerCase()}-ah-${x.stockNumber || x.id}`,
+        title,
+        variant: [x.subType, x.subTypeExtra].filter(Boolean).join(' ') || null,
+        year,
+        registration: regDisp,
+        ...(firstRegFull ? { registrationFullDate: firstRegFull } : {}),
+        priceEur,
+        priceFormatted: curr === 'EUR' ? `€ ${priceEur.toLocaleString('en-US')}` : `€ ${priceEur.toLocaleString('en-US')} (${Math.round(rawPrice).toLocaleString('en-US')} ${curr})`,
+        negotiable: false,
+        mileageKm,
+        mileageFormatted: mileageKm ? `${mileageKm.toLocaleString('en-US')} km` : null,
+        powerHp,
+        co2,
+        fuelType,
+        gearbox,
+        sellerType: 'Dealer',
+        sellerName: `Autohero ${itemCc}`,
+        location: x.esBranch?.city ? `${x.esBranch.city}, ${countryName}` : countryName,
+        firstListedDate: listedIso,
+        daysOnMarket: computeDaysOnMarket(listedIso),
+        vatDeductible,
+        marginScheme,
+        inspectedBadge: true,
+        accidentFree: !crashed,
+        crashed,
+        damaged: crashed,
+        thumbnail: thumb,
+        url: x.carUrlTitle && x.id ? `https://www.autohero.com/${pathPrefix}/${x.carUrlTitle}/id/${x.id}` : `https://www.autohero.com/${pathPrefix}/search/`,
+      };
+    })
+    .filter(Boolean)
+    .filter((x) => isRelevantVehicleListing(x, query));
+
+  if (minYear) listings = listings.filter((x) => !x.year || x.year >= Number(minYear));
+  if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
+  if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
+  const ranked = scoreAndRankListings(listings, query);
+  return { marketplace, tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
+}
+
+export const searchAutoHeroDe = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.de', pathPrefix: 'de', countryCode: 'DE', countryName: 'Germany', defaultCurrency: 'EUR', query: q, ...opts });
+export const searchAutoHeroFr = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.fr', pathPrefix: 'fr', countryCode: 'FR', countryName: 'France', defaultCurrency: 'EUR', query: q, ...opts });
+export const searchAutoHeroIt = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.it', pathPrefix: 'it', countryCode: 'IT', countryName: 'Italy', defaultCurrency: 'EUR', query: q, ...opts });
+export const searchAutoHeroEs = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.es', pathPrefix: 'es', countryCode: 'ES', countryName: 'Spain', defaultCurrency: 'EUR', query: q, ...opts });
+export const searchAutoHeroNl = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.nl', pathPrefix: 'nl', countryCode: 'NL', countryName: 'Netherlands', defaultCurrency: 'EUR', query: q, ...opts });
+export const searchAutoHeroBe = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.be', pathPrefix: 'nl-be', countryCode: 'BE', countryName: 'Belgium', defaultCurrency: 'EUR', query: q, ...opts });
+export const searchAutoHeroAt = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.at', pathPrefix: 'at', countryCode: 'AT', countryName: 'Austria', defaultCurrency: 'EUR', query: q, ...opts });
+export const searchAutoHeroPl = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.pl', pathPrefix: 'pl', countryCode: 'PL', countryName: 'Poland', defaultCurrency: 'PLN', query: q, ...opts });
+export const searchAutoHeroSe = (q, opts = {}) => searchAutoHeroPortal({ marketplace: 'autohero.se', pathPrefix: 'se', countryCode: 'SE', countryName: 'Sweden', defaultCurrency: 'SEK', query: q, ...opts });
+
+/**
+ * PARUVENDU.FR (`paruvendu.fr` — France's #2 Classifieds, Page 1 + Page 2 = up to 50 FR listings in ~500ms!)
+ */
+export async function searchParuVenduFr(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
+  const t0 = Date.now();
+  const { rawWithoutBodyStyle, vehicleType } = parseMakeModelQuery(query);
+  if (vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
+    return { marketplace: 'paruvendu.fr', tookMs: 0, count: 0, top3: [], listings: [] };
+  }
+  const cleanQ = rawWithoutBodyStyle.replace(/\bvw\b/gi, 'volkswagen').replace(/\bmb\b/gi, 'mercedes').trim();
+  if (!cleanQ) return { marketplace: 'paruvendu.fr', tookMs: 0, count: 0, top3: [], listings: [] };
+
+  const parsePvCards = (html) => {
+    const out = [];
+    const parts = html.split('data-id="');
+    for (let i = 1; i < parts.length; i++) {
+      const seg = parts[i];
+      const id = seg.match(/^(\d+)"/)?.[1];
+      if (!id) continue;
+      const chunk = seg.slice(0, 6800);
+      const href = chunk.match(/href="(https:\/\/www\.paruvendu\.fr\/a\/voiture-occasion\/[^"]+)"/)?.[1];
+      if (!href) continue;
+      const noScript = chunk.replace(/<script[\s\S]*?<\/script>/gi, ' ');
+      const txt = noScript.replace(/&nbsp;/g, ' ').replace(/&euro;/g, '€').replace(/<[^>]+>/g, ' | ').replace(/\s+/g, ' ').trim();
+      const priceM = txt.match(/(\d{1,3}(?:\s\d{3})+|\d{4,6})\s*€/);
+      const priceEur = priceM ? parseDigits(priceM[1]) : null;
+      if (!priceEur || priceEur < 500) continue;
+      const titleM = chunk.match(/title="([^"]{6,140})"/i) || noScript.match(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/i);
+      const rawTitle = (titleM ? titleM[1].replace(/<[^>]+>/g, ' ') : '').replace(/\s+/g, ' ').trim();
+      const fallbackTitle = href.split('/').slice(5, 7).join(' ').replace(/-/g, ' ').trim();
+      const title = rawTitle.length >= 4 ? rawTitle : fallbackTitle;
+      const yearM = txt.match(/Ann[eé]e\s*((?:19|20)\d{2})/i) || title.match(/\b((?:19|20)\d{2})\b/);
+      const year = yearM ? Number(yearM[1]) : null;
+      const kmM = txt.match(/(\d{1,3}(?:[\s.]\d{3})+|\d{3,6})\s*km\b/i);
+      const mileageKm = kmM ? parseDigits(kmM[1]) : null;
+      const fuelM = txt.match(/\b(Diesel|Essence|Hybride|Électrique|Electrique|GPL)\b/i);
+      const gearM = txt.match(/Bo[îi]te\s+(manuelle|automatique)/i);
+      const locM = txt.match(/([A-Za-zÀ-ÿ'\- ]{2,32}\(\d{5}\))/);
+      const imgM = chunk.match(/(https:\/\/img\.paruvendu\.fr\/[^"'\s)]+)/i);
+      const isPro = /\|\s*Pro\s*\|/i.test(txt);
+      const crashed = detectDamagedOrSalvage(`${title} ${txt}`);
+      out.push({
+        marketplace: 'paruvendu.fr',
+        country: 'FR',
+        id: `fr-pv-${id}`,
+        title,
+        variant: null,
+        year,
+        registration: year ? String(year) : null,
+        priceEur,
+        priceFormatted: `€ ${priceEur.toLocaleString('en-US')}`,
+        negotiable: false,
+        mileageKm,
+        mileageFormatted: mileageKm ? `${mileageKm.toLocaleString('en-US')} km` : null,
+        fuelType: fuelM ? fuelM[1] : null,
+        gearbox: gearM ? (/auto/i.test(gearM[1]) ? 'Automatic' : 'Manual') : null,
+        sellerType: isPro ? 'Dealer' : 'Private',
+        sellerName: isPro ? 'French Dealer (ParuVendu)' : 'Private Seller FR',
+        location: locM ? `${locM[1].trim()}, France` : 'France',
+        inspectedBadge: false,
+        accidentFree: !crashed,
+        crashed,
+        damaged: crashed,
+        thumbnail: imgM ? imgM[1] : null,
+        url: href,
+      });
+    }
+    return out;
+  };
+
+  const stage1Deadline = t0 + 10600;
+  const baseUrl = `https://www.paruvendu.fr/auto-moto/listefo/default/default?auto-typeRech=voiture&fulltext=${encodeURIComponent(cleanQ)}`;
+  const r1 = await fetchTextFast(baseUrl, { timeoutMs: 5600, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+  let raw = r1.ok && r1.text ? parsePvCards(r1.text) : [];
+  if (raw.length >= 20 && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`${baseUrl}&p=2`, { timeoutMs: 4600, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) {
+      const seen = new Set(raw.map((x) => x.id));
+      for (const x of parsePvCards(r2.text)) {
+        if (!seen.has(x.id)) { seen.add(x.id); raw.push(x); }
+      }
+    }
+  }
+  let listings = raw.filter((x) => isRelevantVehicleListing(x, query));
+  if (minYear) listings = listings.filter((x) => !x.year || x.year >= Number(minYear));
+  if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
+  if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
+  const ranked = scoreAndRankListings(listings, query);
+  return { marketplace: 'paruvendu.fr', tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
+}
+
+/**
+ * SPRZEDAJEMY.PL (`sprzedajemy.pl` — Poland's #3 Classifieds, 189ms Schema.org ItemList × 2 pages = 60 PL ads!)
+ */
+export async function searchSprzedajemyPl(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
+  const t0 = Date.now();
+  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  if (!makeSlug || vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
+    return { marketplace: 'sprzedajemy.pl', tookMs: 0, count: 0, top3: [], listings: [] };
+  }
+  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const urls = modSlugs.map((m) => `https://sprzedajemy.pl/motoryzacja/samochody-osobowe/${encodeURIComponent(makeSlug)}/${encodeURIComponent(m)}`);
+  if (urls.length === 0) {
+    urls.push(`https://sprzedajemy.pl/motoryzacja/samochody-osobowe/${encodeURIComponent(makeSlug)}`);
+  }
+  const parseSpLd = (txt) => {
+    for (const m of txt.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)) {
+      try {
+        const j = JSON.parse(m[1]);
+        if (j?.['@type'] === 'ItemList' && Array.isArray(j.itemListElement) && j.itemListElement.length > 0) {
+          return j.itemListElement;
+        }
+      } catch {}
+    }
+    return [];
+  };
+  let rows = [];
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10600;
+  for (const u of urls) {
+    if (Date.now() > stage1Deadline - 700) break;
+    const res = await fetchTextFast(u, { timeoutMs: 5500, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    if (!res.ok || !res.text) continue;
+    const found = parseSpLd(res.text);
+    if (found.length > 0) {
+      rows = found;
+      winningUrl = u;
+      break;
+    }
+  }
+  if (winningUrl && rows.length >= 25 && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`${winningUrl}?offset=30`, { timeoutMs: 4600, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) {
+      const seen = new Set(rows.map((x) => x.url).filter(Boolean));
+      for (const x of parseSpLd(r2.text)) {
+        if (x.url && !seen.has(x.url)) { seen.add(x.url); rows.push(x); }
+      }
+    }
+  }
+  if (rows.length === 0) return { marketplace: 'sprzedajemy.pl', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+
+  const plnRate = getFxRate('PLN');
+  let listings = rows
+    .map((x, idx) => {
+      const rawPrice = Number(x.price || 0);
+      if (!rawPrice || rawPrice < 500) return null;
+      const curr = String(x.priceCurrency || 'PLN').toUpperCase();
+      const priceEur = curr === 'EUR' ? Math.round(rawPrice) : Math.round(rawPrice / plnRate);
+      if (priceEur < 500) return null;
+      const title = String(x.name || '').replace(/\s+/g, ' ').trim();
+      const id = String(x.url || '').match(/nr(\d+)/)?.[1] || String(idx + 1);
+      const year = parseYear(title);
+      const kmM = title.match(/(\d{1,3}(?:[.\s]\d{3})+|\d{4,6})\s*(?:tys\.?\s*)?km\b/i);
+      const mileageKm = kmM ? parseDigits(kmM[1]) : null;
+      const hpM = title.match(/(\d{2,4})\s*(?:km|ps|hp)\b/i);
+      const vin = extractVinsFromText(title)[0] || null;
+      const crashed = detectDamagedOrSalvage(title);
+      return {
+        marketplace: 'sprzedajemy.pl',
+        country: 'PL',
+        id: `pl-sp-${id}`,
+        title,
+        variant: null,
+        year,
+        registration: year ? String(year) : null,
+        priceEur,
+        priceFormatted: curr === 'EUR' ? `€ ${priceEur.toLocaleString('en-US')}` : `€ ${priceEur.toLocaleString('en-US')} (${Math.round(rawPrice).toLocaleString('en-US')} PLN)`,
+        negotiable: false,
+        mileageKm,
+        mileageFormatted: mileageKm ? `${mileageKm.toLocaleString('en-US')} km` : null,
+        powerHp: hpM && Number(hpM[1]) <= 950 && !/tys/i.test(hpM[0]) ? Number(hpM[1]) : null,
+        fuelType: /diesel|tdi|cdi|hdi/i.test(title) ? 'Diesel' : /benzyna|tsi|tfsi|mpi/i.test(title) ? 'Petrol' : /hybryd/i.test(title) ? 'Hybrid' : /elektr/i.test(title) ? 'Electric' : null,
+        gearbox: /automat|dsg|tiptronic|s-tronic/i.test(title) ? 'Automatic' : null,
+        sellerType: 'Private',
+        sellerName: 'Sprzedajemy.pl Seller',
+        location: 'Poland',
+        vin,
+        inspectedBadge: Boolean(vin),
+        accidentFree: !crashed,
+        crashed,
+        damaged: crashed,
+        thumbnail: x.image || null,
+        url: x.url || winningUrl,
+      };
+    })
+    .filter(Boolean)
+    .filter((x) => isRelevantVehicleListing(x, query));
+
+  if (minYear) listings = listings.filter((x) => !x.year || x.year >= Number(minYear));
+  if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
+  if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
+  const ranked = scoreAndRankListings(listings, query);
+  return { marketplace: 'sprzedajemy.pl', tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
+}
+
+/**
+ * SAKA.FI (`saka.fi` — Finland's #2 Car Supermarket, 100% Finnish Plates `regNumber`, cc, power, VAT!)
+ */
+export async function searchSakaFi(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
+  const t0 = Date.now();
+  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  if (!makeSlug || vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
+    return { marketplace: 'saka.fi', tookMs: 0, count: 0, top3: [], listings: [] };
+  }
+  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const urls = modSlugs.map((m) => `https://www.saka.fi/vaihtoautot/${encodeURIComponent(makeSlug)}/${encodeURIComponent(m)}`);
+  if (urls.length === 0) {
+    urls.push(`https://www.saka.fi/vaihtoautot/${encodeURIComponent(makeSlug)}`);
+  }
+  const parseSakaHits = (txt) => {
+    const un = decodeNextFlightPayload(txt);
+    const idx = un.indexOf('"hits":[{"id":');
+    if (idx < 0) return [];
+    return extractBalancedJsonArrayAt(un, idx + '"hits":'.length);
+  };
+  let hits = [];
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10800;
+  for (const u of urls) {
+    if (Date.now() > stage1Deadline - 700) break;
+    const res = await fetchTextFast(u, { timeoutMs: 6000, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    if (!res.ok || !res.text) continue;
+    const found = parseSakaHits(res.text);
+    if (found.length > 0) {
+      hits = found;
+      winningUrl = u;
+      break;
+    }
+  }
+  if (hits.length === 0) return { marketplace: 'saka.fi', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+
+  let listings = hits
+    .map((h) => {
+      const cf = h.custom_fields || {};
+      const priceEur = Math.round(Number(cf.price || 0));
+      if (!priceEur || priceEur < 500) return null;
+      const plate = cf.regNumber ? String(cf.regNumber).trim().toUpperCase() : null;
+      const year = Number(cf.year_model || 0) || parseYear(h.title || cf.type);
+      const mileageKm = Number(cf.mileage || 0) || null;
+      const powerHp = Number(cf.power || 0) || (Number(cf.power_kw || 0) ? Math.round(Number(cf.power_kw) * 1.35962) : null);
+      const cc = Number(cf.cylinder_volume || 0) >= 500 ? Number(cf.cylinder_volume) : null;
+      const title = [cf.make || h.title, cf.model && !(cf.make ? false : String(h.title || '').toLowerCase().includes(String(cf.model).toLowerCase())) ? cf.model : '', cf.type].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+      const crashed = detectDamagedOrSalvage(`${title} ${cf.marketing_text || ''}`);
+      return {
+        marketplace: 'saka.fi',
+        country: 'FI',
+        id: `fi-sk-${cf.alkaliId || h.id}`,
+        title,
+        variant: cf.type || null,
+        bodyType: cf.body_type || null,
+        year,
+        registration: year ? String(year) : null,
+        priceEur,
+        priceFormatted: `€ ${priceEur.toLocaleString('en-US')}`,
+        negotiable: false,
+        mileageKm,
+        mileageFormatted: mileageKm ? `${mileageKm.toLocaleString('en-US')} km` : null,
+        powerHp,
+        cc,
+        fuelType: cf.fuel || null,
+        gearbox: cf.transmission || null,
+        sellerType: 'Dealer',
+        sellerName: cf.location_name ? `Saka ${cf.location_name}` : 'Saka Finland',
+        location: cf.location_name ? `${cf.location_name}, Finland` : 'Finland',
+        firstListedDate: cf.year_month_added ? String(cf.year_month_added).slice(0, 10) : null,
+        daysOnMarket: computeDaysOnMarket(cf.year_month_added),
+        licensePlate: plate,
+        vatDeductible: String(cf.is_vatdeductible) === 'true',
+        inspectedBadge: Boolean(plate),
+        accidentFree: !crashed,
+        crashed,
+        damaged: crashed,
+        thumbnail: cf.image_url || cf.image_urls?.[0] || null,
+        url: h.url || (cf.slug ? `https://saka.fi/fi/vaihtoauto/${cf.slug}` : winningUrl),
+      };
+    })
+    .filter(Boolean)
+    .filter((x) => isRelevantVehicleListing(x, query));
+
+  if (minYear) listings = listings.filter((x) => !x.year || x.year >= Number(minYear));
+  if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
+  if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
+  const ranked = scoreAndRankListings(listings, query);
+  return { marketplace: 'saka.fi', tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
+}
+
+/**
+ * AUTOVIA.SK (`autovia.sk` — Slovakia's #2 Auto Portal, Schema.org `@graph` Car ItemList × 2 pages = 40 SK ads!)
+ */
+export async function searchAutoviaSk(query, { minYear = '', maxPrice = '', maxKm = '' } = {}) {
+  const t0 = Date.now();
+  const { makeSlug, baseModelSlug, modelSlug, vehicleType } = parseMakeModelQuery(query);
+  if (!makeSlug || vehicleType === 'motorcycle' || vehicleType === 'truck' || vehicleType === 'quad') {
+    return { marketplace: 'autovia.sk', tookMs: 0, count: 0, top3: [], listings: [] };
+  }
+  const modSlugs = [...new Set([baseModelSlug, modelSlug].filter(Boolean))];
+  const urls = modSlugs.map((m) => `https://www.autovia.sk/vysledky/osobne-vozidla/${encodeURIComponent(makeSlug)}/${encodeURIComponent(m)}/`);
+  if (urls.length === 0) {
+    urls.push(`https://www.autovia.sk/vysledky/osobne-vozidla/${encodeURIComponent(makeSlug)}/`);
+  }
+  const parseAvGraph = (txt) => {
+    for (const m of txt.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)) {
+      try {
+        const j = JSON.parse(m[1]);
+        const graph = Array.isArray(j?.['@graph']) ? j['@graph'] : [j];
+        for (const node of graph) {
+          const list = node?.mainEntity?.itemListElement || (node?.['@type'] === 'ItemList' ? node.itemListElement : null);
+          if (Array.isArray(list) && list.length > 0 && list[0]?.item?.['@type'] === 'Car') {
+            return list;
+          }
+        }
+      } catch {}
+    }
+    return [];
+  };
+  let rows = [];
+  let winningUrl = null;
+  const stage1Deadline = t0 + 10600;
+  for (const u of urls) {
+    if (Date.now() > stage1Deadline - 700) break;
+    const res = await fetchTextFast(u, { timeoutMs: 5600, retries: 0, priority: 'high', deadlineMs: stage1Deadline });
+    if (!res.ok || !res.text) continue;
+    const found = parseAvGraph(res.text);
+    if (found.length > 0) {
+      rows = found;
+      winningUrl = u;
+      break;
+    }
+  }
+  if (winningUrl && rows.length >= 18 && Date.now() < stage1Deadline - 1800) {
+    const r2 = await fetchTextFast(`${winningUrl}?page=2`, { timeoutMs: 4600, retries: 0, priority: 'page2', deadlineMs: stage1Deadline });
+    if (r2.ok && r2.text) {
+      const seen = new Set(rows.map((x) => x.item?.url).filter(Boolean));
+      for (const x of parseAvGraph(r2.text)) {
+        const u = x.item?.url;
+        if (u && !seen.has(u)) { seen.add(u); rows.push(x); }
+      }
+    }
+  }
+  if (rows.length === 0) return { marketplace: 'autovia.sk', tookMs: Date.now() - t0, count: 0, top3: [], listings: [] };
+
+  let listings = rows
+    .map((el, idx) => {
+      const it = el?.item || el;
+      const priceEur = Math.round(Number(it?.offers?.price || 0));
+      if (!priceEur || priceEur < 500) return null;
+      const title = String(it.name || '').replace(/\s+/g, ' ').trim();
+      const id = String(it.url || '').match(/\/([A-Za-z0-9_-]{6,})\/?$/)?.[1] || String(idx + 1);
+      const year = parseYear(it.vehicleModelDate || it.description || title);
+      const mileageKm = Number(it.mileageFromOdometer?.value || 0) || null;
+      const kw = Number(it.vehicleEngine?.enginePower?.value || it.vehicleEngine?.enginePower || 0);
+      const powerHp = kw > 0 ? Math.round(kw * 1.35962) : null;
+      const cc = Number(it.vehicleEngine?.engineDisplacement?.value || it.vehicleEngine?.engineDisplacement || 0) || null;
+      const crashed = detectDamagedOrSalvage(`${title} ${it.description || ''}`);
+      const loc = it.seller?.address?.addressLocality || '';
+      return {
+        marketplace: 'autovia.sk',
+        country: 'SK',
+        id: `sk-av-${id}`,
+        title,
+        variant: null,
+        bodyType: it.bodyType || null,
+        year,
+        registration: year ? String(year) : null,
+        priceEur,
+        priceFormatted: `€ ${priceEur.toLocaleString('en-US')}`,
+        negotiable: false,
+        mileageKm,
+        mileageFormatted: mileageKm ? `${mileageKm.toLocaleString('en-US')} km` : null,
+        powerHp,
+        cc: cc && cc >= 500 ? cc : null,
+        fuelType: it.vehicleEngine?.fuelType || null,
+        gearbox: it.vehicleTransmission || null,
+        sellerType: it.seller?.['@type'] === 'Organization' ? 'Dealer' : 'Private',
+        sellerName: it.seller?.name || 'Autovia.sk Seller',
+        location: loc ? `${loc}, Slovakia` : 'Slovakia',
+        inspectedBadge: false,
+        accidentFree: !crashed,
+        crashed,
+        damaged: crashed,
+        thumbnail: it.image?.url || (typeof it.image === 'string' ? it.image : null),
+        url: it.url || winningUrl,
+      };
+    })
+    .filter(Boolean)
+    .filter((x) => isRelevantVehicleListing(x, query));
+
+  if (minYear) listings = listings.filter((x) => !x.year || x.year >= Number(minYear));
+  if (maxPrice) listings = listings.filter((x) => !x.priceEur || x.priceEur <= Number(maxPrice));
+  if (maxKm) listings = listings.filter((x) => !x.mileageKm || x.mileageKm <= Number(maxKm));
+  const ranked = scoreAndRankListings(listings, query);
+  return { marketplace: 'autovia.sk', tookMs: Date.now() - t0, count: ranked.length, top3: ranked.slice(0, 3), listings: ranked };
+}
+
+/**
  * Unified Search across all active European marketplaces (dynamic PORTAL_CATALOG),
  * computing Greek Customs & Landed Price (ν. 5222/2025 + ν. 5313/2026) on every listing.
  */
@@ -10744,11 +11288,14 @@ export const PORTAL_CATALOG = [
   { id: 'pkw.de', label: 'DE — pkw.de (115k DE JSON API)', country: 'DE', badge: 'DE JSON', keys: ['pkw', 'pkw.de'], fn: searchPkwDe },
   { id: 'instamotion.com', label: 'DE — instamotion.com (DE Certified + VINs)', country: 'DE', badge: 'DE + VINs', keys: ['instamotion', 'instamotion.com'], fn: searchInstamotionDe },
   { id: 'autohus.de', label: 'DE — autohus.de (DAT Autohus 100% VINs)', country: 'DE', badge: '100% VINs', keys: ['autohus', 'autohus.de'], fn: searchAutohusDe },
+  { id: 'autohero.de', label: 'DE — autohero.de (Certified DE)', country: 'DE', badge: 'DE Certified', keys: ['autoherode', 'autohero.de'], fn: searchAutoHeroDe },
   { id: 'de.renew.auto', label: 'DE — de.renew.auto (100% VINs)', country: 'DE', badge: '100% VINs', keys: ['renewde', 'de.renew.auto'], fn: searchRenewAutoDe },
   { id: 'kleinanzeigen.de', label: 'DE — kleinanzeigen.de (Live DE + VINs)', country: 'DE', badge: 'DE + VINs', keys: ['kleinanzeigen', 'kleinanzeigen.de'], fn: searchKleinanzeigenDe },
   // France (FR)
   { id: 'largus.fr', label: "FR — L'Argus (100% Search VINs)", country: 'FR', badge: '100% VINs', keys: ['largus', 'largus.fr'], fn: searchLArgusFr },
   { id: 'fr.renew.auto', label: 'FR — fr.renew.auto (100% VINs)', country: 'FR', badge: '100% VINs', keys: ['renewfr', 'fr.renew.auto'], fn: searchRenewAutoFr },
+  { id: 'autohero.fr', label: 'FR — autohero.fr (Certified FR)', country: 'FR', badge: 'FR Certified', keys: ['autoherofr', 'autohero.fr'], fn: searchAutoHeroFr },
+  { id: 'paruvendu.fr', label: 'FR — paruvendu.fr (France #2 Live)', country: 'FR', badge: 'FR #2 Market', keys: ['paruvendu', 'paruvendu.fr'], fn: searchParuVenduFr },
   { id: 'autouncle.fr', label: 'FR — autouncle.fr', country: 'FR', badge: 'FR Aggregator', keys: ['autounclefr', 'autouncle.fr'], fn: searchAutoUncleFr },
   // Netherlands (NL — RDW 8-Table Plates)
   { id: 'autotrack.nl', label: 'NL — autotrack.nl (RDW Plates)', country: 'NL', badge: 'RDW Plates', keys: ['autotrack', 'autotrack.nl'], fn: searchAutoTrackNl },
@@ -10757,33 +11304,40 @@ export const PORTAL_CATALOG = [
   { id: 'marktplaats.nl', label: 'NL — marktplaats.nl (RDW)', country: 'NL', badge: 'RDW Plates', keys: ['marktplaats', 'marktplaats.nl'], fn: searchMarktplaatsNl },
   { id: 'gaspedaal.nl', label: 'NL — gaspedaal.nl', country: 'NL', badge: 'NL Aggregator', keys: ['gaspedaal', 'gaspedaal.nl'], fn: searchGaspedaalNl },
   { id: 'autouncle.nl', label: 'NL — autouncle.nl', country: 'NL', badge: 'NL Aggregator', keys: ['autounclenl', 'autouncle.nl'], fn: searchAutoUncleNl },
+  { id: 'autohero.nl', label: 'NL — autohero.nl (Certified NL)', country: 'NL', badge: 'NL Certified', keys: ['autoheronl', 'autohero.nl'], fn: searchAutoHeroNl },
   { id: 'nl.renew.auto', label: 'NL — nl.renew.auto (100% VINs)', country: 'NL', badge: '100% VINs', keys: ['renewnl', 'nl.renew.auto'], fn: searchRenewAutoNl },
   // Belgium (BE — Car-Pass VHR)
   { id: '2dehands.be', label: 'BE — 2dehands.be (Car-Pass)', country: 'BE', badge: 'Car-Pass', keys: ['2dehands', '2dehands.be'], fn: search2dehandsBe },
   { id: '2ememain.be', label: 'BE — 2ememain.be (FR Car-Pass)', country: 'BE', badge: 'Car-Pass', keys: ['2ememain', '2ememain.be'], fn: search2ememainBe },
   { id: 'vroom.be', label: 'BE — vroom.be (Car-Pass + VINs)', country: 'BE', badge: 'Car-Pass + VINs', keys: ['vroom', 'vroom.be'], fn: searchVroomBe },
   { id: 'cardoen.be', label: 'BE — cardoen.be (Belgium Supermarket)', country: 'BE', badge: 'BE Dealer', keys: ['cardoen', 'cardoen.be'], fn: searchCardoenBe },
+  { id: 'autohero.be', label: 'BE — autohero.be (Certified BE)', country: 'BE', badge: 'BE Certified', keys: ['autoherobe', 'autohero.be'], fn: searchAutoHeroBe },
   { id: 'fr-be.renew.auto', label: 'BE — fr-be.renew.auto (100% VINs)', country: 'BE', badge: '100% VINs', keys: ['renewbe', 'fr-be.renew.auto'], fn: searchRenewAutoBe },
   // Austria (AT — Zero-WAF)
   { id: 'dasweltauto.at', label: 'AT — dasweltauto.at (100% VINs)', country: 'AT', badge: '100% VINs', keys: ['dasweltautoat', 'dasweltauto.at'], fn: searchDasWeltAutoAt },
   { id: 'at.renew.auto', label: 'AT — at.renew.auto (100% VINs)', country: 'AT', badge: '100% VINs', keys: ['renewat', 'at.renew.auto'], fn: searchRenewAutoAt },
+  { id: 'autohero.at', label: 'AT — autohero.at (Certified AT)', country: 'AT', badge: 'AT Certified', keys: ['autoheroat', 'autohero.at'], fn: searchAutoHeroAt },
   { id: 'gebrauchtwagen.at', label: 'AT — gebrauchtwagen.at', country: 'AT', badge: 'AT Market', keys: ['gebrauchtwagenat', 'gebrauchtwagen.at'], fn: searchGebrauchtwagenAt },
   { id: 'autouncle.at', label: 'AT — autouncle.at', country: 'AT', badge: 'AT Aggregator', keys: ['autouncleat', 'autouncle.at'], fn: searchAutoUncleAt },
   // Italy (IT) & Spain (ES — Zero-WAF Cloud-Verified Portals; AutoScout24 EU also queries IT & ES slices)
   { id: 'automobile.it', label: 'IT — automobile.it', country: 'IT', badge: 'IT Market', keys: ['automobileit', 'automobile.it'], fn: searchAutomobileIt },
+  { id: 'autohero.it', label: 'IT — autohero.it (Certified IT)', country: 'IT', badge: 'IT Certified', keys: ['autoheroit', 'autohero.it'], fn: searchAutoHeroIt },
   { id: 'it.renew.auto', label: 'IT — it.renew.auto (100% VINs)', country: 'IT', badge: '100% VINs', keys: ['renewit', 'it.renew.auto'], fn: searchRenewAutoIt },
   { id: 'coches.com', label: 'ES — coches.com (ES Plates)', country: 'ES', badge: 'ES Plates', keys: ['coches', 'coches.com'], fn: searchCochesCom },
   { id: 'ocasionplus.com', label: 'ES — ocasionplus.com (100% ES Plates)', country: 'ES', badge: 'ES Plates', keys: ['ocasionplus', 'ocasionplus.com'], fn: searchOcasionPlusEs },
   { id: 'hrmotor.com', label: 'ES — hrmotor.com (ES Dealer + Plates)', country: 'ES', badge: 'ES Plates', keys: ['hrmotor', 'hrmotor.com'], fn: searchHrMotorEs },
+  { id: 'autohero.es', label: 'ES — autohero.es (Certified ES)', country: 'ES', badge: 'ES Certified', keys: ['autoheroes', 'autohero.es'], fn: searchAutoHeroEs },
   { id: 'es.renew.auto', label: 'ES — es.renew.auto (100% VINs)', country: 'ES', badge: '100% VINs', keys: ['renewes', 'es.renew.auto'], fn: searchRenewAutoEs },
   // Sweden (SE — Car.info Registry), Denmark (DK — DMR Registry) & Finland (FI)
   { id: 'blocket.se', label: 'SE — blocket.se (VINs + SE Reg)', country: 'SE', badge: 'VINs + SE Reg', keys: ['blocket', 'blocket.se'], fn: searchBlocketSe },
   { id: 'riddermarkbil.se', label: 'SE — riddermarkbil.se (100% VINs + SE Reg)', country: 'SE', badge: '100% VINs', keys: ['riddermark', 'riddermarkbil', 'riddermarkbil.se'], fn: searchRiddermarkBilSe },
+  { id: 'autohero.se', label: 'SE — autohero.se (Certified SE)', country: 'SE', badge: 'SE Certified', keys: ['autoherose', 'autohero.se'], fn: searchAutoHeroSe },
   { id: 'bytbil.com', label: 'SE — bytbil.com (SE Reg → VINs)', country: 'SE', badge: 'SE Reg → VINs', keys: ['bytbil', 'bytbil.com'], fn: searchBytbilSe },
   { id: 'autouncle.se', label: 'SE — autouncle.se', country: 'SE', badge: 'SE Aggregator', keys: ['autounclese', 'autouncle.se'], fn: searchAutoUncleSe },
   { id: 'dba.dk', label: 'DK — dba.dk (VINs + DK DMR)', country: 'DK', badge: 'VINs + DK DMR', keys: ['dba', 'dba.dk'], fn: searchDbaDk },
   { id: 'autouncle.dk', label: 'DK — autouncle.dk', country: 'DK', badge: 'DK Aggregator', keys: ['autouncledk', 'autouncle.dk'], fn: searchAutoUncleDk },
   { id: 'autotalli.com', label: 'FI — autotalli.com (FI Plates)', country: 'FI', badge: 'FI Plates', keys: ['autotalli', 'autotalli.com'], fn: searchAutotalliFi },
+  { id: 'saka.fi', label: 'FI — saka.fi (Finland #2 + FI Plates)', country: 'FI', badge: 'FI Plates', keys: ['saka', 'saka.fi'], fn: searchSakaFi },
   { id: 'autouncle.fi', label: 'FI — autouncle.fi', country: 'FI', badge: 'FI Aggregator', keys: ['autounclefi', 'autouncle.fi'], fn: searchAutoUncleFi },
   // Baltics: Estonia (EE), Lithuania (LT) & Latvia (LV)
   { id: 'autodiiler.ee', label: 'EE — autodiiler.ee (EE VINs + Plates)', country: 'EE', badge: 'EE VINs + Plates', keys: ['autodiiler', 'autodiiler.ee'], fn: searchAutodiilerEe },
@@ -10802,6 +11356,8 @@ export const PORTAL_CATALOG = [
   { id: 'otomoto.pl', label: 'PL — otomoto.pl (AES VINs)', country: 'PL', badge: 'Decrypted VINs', keys: ['otomoto', 'otomoto.pl'], fn: searchOtomotoPl },
   { id: 'aaaauto.pl', label: 'PL — aaaauto.pl (100% VINs)', country: 'PL', badge: '100% VINs', keys: ['aaaautopl', 'aaaauto.pl'], fn: searchAaaAutoPl },
   { id: 'motogratka.pl', label: 'PL — motogratka.pl (VINs)', country: 'PL', badge: 'VINs', keys: ['motogratka', 'motogratka.pl', 'gratka.pl'], fn: searchMotoGratkaPl },
+  { id: 'sprzedajemy.pl', label: 'PL — sprzedajemy.pl (PL #3 Classifieds)', country: 'PL', badge: 'PL #3 Market', keys: ['sprzedajemy', 'sprzedajemy.pl'], fn: searchSprzedajemyPl },
+  { id: 'autohero.pl', label: 'PL — autohero.pl (Certified PL)', country: 'PL', badge: 'PL Certified', keys: ['autoheropl', 'autohero.pl'], fn: searchAutoHeroPl },
   { id: 'autouncle.pl', label: 'PL — autouncle.pl', country: 'PL', badge: 'PL Aggregator', keys: ['autounclepl', 'autouncle.pl'], fn: searchAutoUnclePl },
   // Czechia (CZ)
   { id: 'sauto.cz', label: 'CZ — sauto.cz (VINs)', country: 'CZ', badge: 'VINs', keys: ['sautocz', 'sauto.cz'], fn: searchSautoCz },
@@ -10810,6 +11366,7 @@ export const PORTAL_CATALOG = [
   { id: 'auto.bazos.cz', label: 'CZ — auto.bazos.cz (VINs)', country: 'CZ', badge: 'VINs', keys: ['bazoscz', 'auto.bazos.cz'], fn: searchBazosCz },
   // Slovakia (SK)
   { id: 'autobazar.eu', label: 'SK — autobazar.eu (VINs)', country: 'SK', badge: 'VINs', keys: ['autobazar', 'autobazar.eu'], fn: searchAutobazarEu },
+  { id: 'autovia.sk', label: 'SK — autovia.sk (Slovakia #2 Auto)', country: 'SK', badge: 'SK #2 Market', keys: ['autovia', 'autovia.sk'], fn: searchAutoviaSk },
   { id: 'aaaauto.sk', label: 'SK — aaaauto.sk (100% VINs)', country: 'SK', badge: '100% VINs', keys: ['aaaautosk', 'aaaauto.sk'], fn: searchAaaAutoSk },
   { id: 'dasweltauto.sk', label: 'SK — dasweltauto.sk (100% VINs)', country: 'SK', badge: '100% VINs', keys: ['dasweltautosk', 'dasweltauto.sk'], fn: searchDasWeltAutoSk },
   { id: 'auto.bazos.sk', label: 'SK — auto.bazos.sk (VINs)', country: 'SK', badge: 'VINs', keys: ['bazossk', 'auto.bazos.sk'], fn: searchBazosSk },
@@ -11530,7 +12087,7 @@ if (isMainModule && cliQuery) {
         res.end(
           JSON.stringify({
             status: 'ok',
-            build: `v7.5-anti-saturation-93-portals-${activeCatalog.length}-active-20-global-vin-sources`,
+            build: `v7.6-autohero-eu9-106-portals-${activeCatalog.length}-active-20-global-vin-sources`,
             cachingDisabled: true,
             eu27StrictMode: true,
             lawVersion: LAW_VERSION,
